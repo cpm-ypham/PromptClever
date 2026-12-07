@@ -14,7 +14,7 @@ The script prints a JSON digest (numbers already computed, API list price, not t
 
 ## History table (per day / week / month)
 
-"chi phí tuần trước", "so sánh các tuần", "số phiên / số lượt", "thống kê token theo ngày / tháng" → no digest, print the stored table:
+"cost last week", "compare weeks", "sessions / prompts count", "token stats per day / month" → no digest, print the stored table:
 
 ```bash
 PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/token/scripts/history.py [--by day|week|month] [--last N] [--week-start mon..sun]

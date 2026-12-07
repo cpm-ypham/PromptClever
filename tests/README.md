@@ -8,6 +8,11 @@ Windows, Linux and macOS (CI: `.github/workflows/test.yml`).
 Options: `--only <text>` · `--runs N` (timing runs, P95; default 5) · `--strict-latency` (a P95 over budget fails) ·
 `--json <file>` (results, also read by `tools/pc_report.py --tests`).
 
+`tools/pc_prompt` (also in CI): `python -m unittest discover -s tests -p "test_*.py"` (suggest server: Host, Origin,
+token, Content-Type, endpoint `https://` rule, `/ping` proof) · `node tests/pc_prompt.test.js` (endpoint check of
+`translate.js`; `claude-patch.js` on a fake Claude Code `extension.js` in a temp home: one-port CSP, `pts=` / `ptk=`,
+idempotent, undo, removal of an earlier patch).
+
 ## A case
 
 ```json

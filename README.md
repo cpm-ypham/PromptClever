@@ -1,5 +1,20 @@
 # PromptClever
 
+[![test](https://github.com/cpm-ypham/PromptClever/actions/workflows/test.yml/badge.svg)](https://github.com/cpm-ypham/PromptClever/actions/workflows/test.yml)
+[![Measured latency](https://img.shields.io/badge/measured%20latency-2.2%20s%2Fprompt%20%28median%29-blue)](MEASUREMENTS.md#hook-latency)
+[![Replay-tested](https://img.shields.io/badge/replay--tested-21k%20shell%20calls-brightgreen)](MEASUREMENTS.md#guards-replays-of-past-transcripts)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
+[![Python stdlib only](https://img.shields.io/badge/python-stdlib%20only-3776AB?logo=python&logoColor=white)](#quick-start)
+
+| Metric (one reference project, `MEASUREMENTS.md`) | Value |
+|---|---|
+| Hook time per prompt | median 2.2 s · P95 3.6 s (15 prompts, 103 tool calls) |
+| Hook time per tool call | median 168 ms · P95 1 033 ms |
+| Largest guard replay | 21 030 past shell calls (`shell.deny_decl`) |
+| Heredoc guard replay | 16 204 shell calls: 1 real hang denied, 0 false positives |
+| Plain-name grep guard | 48 denied, each checked against a real `grep -rnF`: 0 missing lines |
+| Runtime dependencies | none (Python 3 standard library, hooks run as `python -S`) |
+
 Guards every step of the Claude Code agent loop, and turns every correction into a rule that stays.
 
 Most Claude Code setups are prompts: rules the model may or may not remember. PromptClever moves what must happen into
@@ -53,11 +68,17 @@ Then start a new Claude Code session. Guards start in their safe mode (notes, lo
 - **`tools/pc_prompt/` is experimental and not installed by default.** It patches Claude Code's own extension files
   (`webview/index.js`, and the webview CSP in `extension.js`) to add a translate box. This is not a supported extension
   point: a Claude Code update can break it, it may conflict with Anthropic's terms, and it widens what the webview
-  (which holds your logged-in session) may connect to (`127.0.0.1`). `install.js` refuses to run
+  (which holds your logged-in session) may connect to (`127.0.0.1:<port>` of its suggest server). `install.js` refuses to run
   without `--accept-risks`; `install.js --uninstall` restores the original files.
+  While installed, saving `tools/pc_prompt/inject.js` / `translate.js` re-patches the panel: code pulled into this repo
+  (`git pull`) runs in the logged-in Claude panel with no review step, so review `tools/pc_prompt/` changes before pulling.
+  The suggest server answers only requests carrying a per-workspace token (`ptk=`, HMAC of a random key in
+  `~/.pc_prompt-key`) and proves that token before the panel sends anything, so another program on the predictable port
+  (hash of the workspace path) or another extension's webview cannot change the endpoint or read prompts; a program
+  running as your user can still read the key file.
 - **Prompt text and replies sent through `pc_prompt` go to the translation endpoint you set** (translation is Off until
-  you set one in the panel's "Dịch" popup; the suggested one, Google `dict-chrome-ex`, is unofficial: no account, no
-  contract). Code, table names and anything else you type leave your machine. Do not use it on code you may not share
+  you set one in the panel's "Dịch" popup: `https://` only, `http://` only to 127.0.0.1 / localhost; the suggested one,
+  Google `dict-chrome-ex`, is unofficial: no account, no contract). Code, table names and anything else you type leave your machine. Do not use it on code you may not share
   with a third party.
 - **Usage API (off by default).** With `tokens.usage_api: true`, `hooks/pc_tokens.py` reads the login token of
   `~/.claude/.credentials.json` (in memory only, never printed or stored) to call `/api/oauth/usage`, an undocumented
@@ -129,17 +150,27 @@ skill copies in `.claude/skills/`.
 
 ## Cài đặt và sử dụng (Tiếng Việt)
 
+| Số liệu (đo trên một dự án tham chiếu, `MEASUREMENTS.md`) | Giá trị |
+|---|---|
+| Thời gian hook mỗi prompt | trung vị 2,2 s · P95 3,6 s (15 prompt, 103 lần gọi tool) |
+| Thời gian hook mỗi lần gọi tool | trung vị 168 ms · P95 1 033 ms |
+| Lần replay guard lớn nhất | 21 030 lệnh shell cũ (`shell.deny_decl`) |
+| Replay guard heredoc | 16 204 lệnh shell: chặn 1 lần treo thật, 0 chặn nhầm |
+| Guard grep tên thuần | chặn 48 lần, mỗi lần đối chiếu với `grep -rnF` thật: không thiếu dòng nào |
+| Phụ thuộc khi chạy | không có (chỉ thư viện chuẩn Python 3, hook chạy bằng `python -S`) |
+
 ### Quyền riêng tư và rủi ro (đọc trước khi cài)
-
-## https://clients5.google.com/translate_a/t?client=dict-chrome-ex: endpoint của extension từ điển Chrome. Mỗi dòng gửi một tham số q riêng và được nhận diện ngôn ngữ riêng. Endpoint này được thử trước.
-
-
 
 - **`tools/pc_prompt/` là thử nghiệm, không cài mặc định.** Nó sửa file của extension Claude Code (`webview/index.js`,
   CSP webview trong `extension.js`) để thêm ô dịch. Đây không phải điểm mở rộng được hỗ trợ: Claude Code cập nhật có thể
   làm hỏng nó, có thể trái điều khoản của Anthropic, và nó mở rộng nơi webview (đang giữ phiên đăng nhập) được kết nối tới
-  (`127.0.0.1`). `install.js` chỉ chạy khi có `--accept-risks`; `install.js --uninstall` trả file gốc.
-- **Prompt và câu trả lời đi qua `pc_prompt` được gửi tới endpoint dịch bạn nhập** (dịch tắt cho tới khi nhập endpoint trong popup "Dịch"; endpoint gợi ý của Google không chính thức, không tài khoản, không hợp đồng). Code, tên bảng và mọi thứ bạn gõ rời khỏi máy. Không dùng với code không được chia sẻ cho bên thứ ba.
+  (`127.0.0.1:<port>` của suggest server). `install.js` chỉ chạy khi có `--accept-risks`; `install.js --uninstall` trả file gốc.
+  Khi đã cài, mỗi lần lưu `tools/pc_prompt/inject.js` / `translate.js` panel được vá lại: code mới từ `git pull` chạy ngay
+  trong panel Claude đang đăng nhập mà không qua bước duyệt, nên xem thay đổi của `tools/pc_prompt/` trước khi pull.
+  Suggest server chỉ trả lời request có token riêng của workspace (`ptk=`, HMAC từ khoá ngẫu nhiên trong `~/.pc_prompt-key`)
+  và chứng minh token đó trước khi panel gửi gì, nên process khác chiếm port (port đoán được: hash đường dẫn workspace) hay
+  webview của extension khác không đổi được endpoint, không đọc được prompt; process chạy dưới user của bạn vẫn đọc được file khoá.
+- **Prompt và câu trả lời đi qua `pc_prompt` được gửi tới endpoint dịch bạn nhập** (dịch tắt cho tới khi nhập endpoint trong popup "Dịch": chỉ `https://`, `http://` chỉ cho 127.0.0.1 / localhost; endpoint gợi ý của Google không chính thức, không tài khoản, không hợp đồng). Code, tên bảng và mọi thứ bạn gõ rời khỏi máy. Không dùng với code không được chia sẻ cho bên thứ ba.
 - **Usage API (mặc định tắt).** Với `tokens.usage_api: true`, `hooks/pc_tokens.py` đọc token đăng nhập trong `~/.claude/.credentials.json` (chỉ trong bộ nhớ, không in, không lưu) để gọi `/api/oauth/usage`, một endpoint không công khai, có thể đổi bất cứ lúc nào.
 - Phần còn lại chỉ đọc file trên máy và chỉ ghi trong dự án (`.claude/`, `.tmp/`). Không gọi mạng.
 
@@ -246,12 +277,8 @@ Extracted from a real project (a PHP MVC app); the project still wires the hooks
 `.claude/settings.json` (`python -S "$CLAUDE_PROJECT_DIR/.claude/promptclever/hooks/<file>"`), and the project-specific parts
 (code index, page checks, framework skills, rules) stay in that project's `.claude/` as an adapter.
 
-Install: as a plugin, `hooks/hooks.json` runs `tools/pc_setup.py --auto` at every SessionStart, which reports what is missing (it writes only with config `setup.auto_write: true`; else `--install` does it): it copies the core
-into the project's `.claude/promptclever`, puts the files of `install/` at the same project paths (config files: only
-missing keys added; code files: a marked copy, refreshed when the core changes, a project file without the marker never
-overwritten), adds the missing hooks to `.claude/settings.json`, `/.tmp/` to `.gitignore`, and the skill copies. Without the plugin: clone into `.claude/promptclever`,
-then `python .claude/promptclever/tools/pc_setup.py --install` once. The hooks load from the next session.
-Known: an installed plugin also lists its `skills/` (namespaced `promptclever:<name>`) next to the project copies.
+Install: see Quick start / Installation. Known: an installed plugin also lists its `skills/` (namespaced
+`promptclever:<name>`) next to the project copies.
 
 Before a public release:
 
@@ -260,7 +287,7 @@ Before a public release:
    the language of user-facing messages, correction / directive words per language (`tools/pc_words.py`).
 2. Done: `hooks/hooks.json` (setup only; the other hooks run from settings.json, no double run), root from `CLAUDE_PROJECT_DIR` in `pc_setup.py`.
 3. Ship the generic skills under `skills/` (done: `skill-report`, `token`, `tool`, `clean-tmp`, `learn`, `verify` with
-   its project plugin from `.claude/promptclever.json` `verify.plugin`; next: the core of `where`), installed by
+   its project plugin from `.claude/promptclever.json` `verify.plugin`, `where` with its project provider), installed by
    `tools/pc_skills.py` (wired as a SessionStart hook: `--sync`). Project values of the moved skills: `tools/pc_config.py`.
 4. Done: fixture tests `tests/run.py` (every hook in a temp project, false positive + false negative cases, installer
    install / rerun / broken JSON / rollback, P95 latency per hook vs budget), CI on Linux / macOS / Windows;
@@ -270,5 +297,6 @@ Before a public release:
    calls checked by the scope guard. Left: a second project's numbers.
 5. Done: versioning — every commit bumps the SemVer patch of `.claude-plugin/plugin.json` and is tagged `v<version>`
    (`tools/pc_version.py`; contributors run `python tools/pc_version.py --install-hook` once per clone, which also sets
-   `push.followTags`); the early "no message" commits are squashed. Left: move the experimental `tools/pc_prompt/`
-   to its own repo.
+   `push.followTags`, plus a commit-msg hook refusing an empty / "no message" message); the early "no message"
+   commits are squashed. Left: move the experimental `tools/pc_prompt/` to its own repo (it patches the logged-in
+   panel from this repo's files, see Privacy and risks).

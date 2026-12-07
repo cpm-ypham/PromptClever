@@ -6,7 +6,8 @@ Scheme (SemVer): 0.1.0 → 0.1.1 → 0.1.2 … → 0.1.10 (patch + 1; major / mi
   python tools/pc_version.py                  print the current version
   python tools/pc_version.py --next           print the version the next commit gets (nothing written)
   python tools/pc_version.py --bump           write the next version into plugin.json
-  python tools/pc_version.py --install-hook   install .git/hooks/pre-commit + post-commit of this repo (once per clone)
+  python tools/pc_version.py --install-hook   install .git/hooks/pre-commit + commit-msg + post-commit of this repo (once per clone)
+  python tools/pc_version.py --commit-msg F   (git hook) refuse an empty / placeholder message ("no message", "wip", ".")
   python tools/pc_version.py --pre-commit     (git hook) bump + stage plugin.json, unless the commit already changes "version"
   python tools/pc_version.py --post-commit    (git hook) annotated tag v<version> on the new commit, when missing
 
@@ -24,7 +25,7 @@ REL = '.claude-plugin/plugin.json'
 HOOK = '''#!/bin/sh
 # PromptClever: {what} (tools/pc_version.py --install-hook)
 PY=$(command -v python || command -v python3)
-exec "$PY" -S tools/pc_version.py --{what}
+exec "$PY" -S tools/pc_version.py --{what} "$@"
 '''
 
 
@@ -79,6 +80,23 @@ def post_commit():
     return 0  # a missing tag never fails the commit
 
 
+BAD_MSG = re.compile(r'(no message|wip|update|fix|\.+|-+)?', re.I)
+
+
+def commit_msg(path=None):
+    """commit-msg hook: the subject (comments dropped) must say something."""
+    try:
+        text = Path(path or sys.argv[2]).read_text(encoding='utf-8', errors='replace')
+    except (IndexError, OSError):
+        return 0
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith('#')]
+    if not lines or BAD_MSG.fullmatch(lines[0]):
+        print('pc_version: commit message missing or a placeholder ("no message", "wip" …): write what the commit changes',
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 def install_hook():
     r = git('rev-parse', '--git-path', 'hooks')
     if r.returncode:
@@ -86,7 +104,7 @@ def install_hook():
         return 1
     hooks = (REPO / r.stdout.strip()).resolve()
     hooks.mkdir(parents=True, exist_ok=True)
-    for what in ('pre-commit', 'post-commit'):
+    for what in ('pre-commit', 'commit-msg', 'post-commit'):
         f = hooks / what
         if f.is_file() and 'pc_version.py' not in f.read_text(encoding='utf-8', errors='replace'):
             print(f'pc_version: {f} exists and is not ours: add "tools/pc_version.py --{what}" to it by hand')
@@ -111,7 +129,8 @@ def main(argv):
         write_version(new)
         print(new)
         return 0
-    actions = {'--pre-commit': pre_commit, '--post-commit': post_commit, '--install-hook': install_hook}
+    actions = {'--pre-commit': pre_commit, '--post-commit': post_commit, '--install-hook': install_hook,
+               '--commit-msg': commit_msg}
     if arg in actions:
         return actions[arg]()
     if arg:

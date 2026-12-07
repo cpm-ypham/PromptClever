@@ -70,12 +70,15 @@ const CONFIG_FILE = 'pc_prompt-translate.json';
 const TIMEOUT = { def: 3, min: 1, max: 5 }; // s
 const SUGGESTED_ENDPOINT = 'https://clients5.google.com/translate_a/t?client=dict-chrome-ex';
 
+// https:// only; http:// only to this machine (127.0.0.1 / localhost): a prompt never crosses the network in plaintext.
+// Same check in suggest_server.py ENDPOINT_RE.
+const ENDPOINT_RE = /^(https:\/\/[^\s]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?([/?#][^\s]*)?)$/i;
 function normConfig(c) {
     const endpoint = String((c && c.endpoint) || '').trim();
     let timeout = Number(c && c.timeout);
     if (!Number.isFinite(timeout) || timeout <= 0) timeout = TIMEOUT.def;
     timeout = Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, timeout));
-    return { endpoint: /^https?:\/\/[^\s]+$/i.test(endpoint) ? endpoint : '', timeout };
+    return { endpoint: ENDPOINT_RE.test(endpoint) && endpoint.length <= 500 ? endpoint : '', timeout };
 }
 
 // Node only (extension commands, CLI): the config file of the PromptClever folder = two levels above the source folder
@@ -97,7 +100,7 @@ function parseBody(d, perLine) {
 // Direct request (Node). post(qs, sl, tl, signal) -> response body text.
 function directPost(cfg) {
     return async (qs, sl, tl, signal) => {
-        const res = await fetch(`${cfg.endpoint}${cfg.endpoint.includes('?') ? '&' : '?'}sl=${sl}&tl=${tl}`, {
+        const res = await fetch(`${cfg.endpoint}${cfg.endpoint.includes('?') ? '&' : '?'}sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
             body: qs.map((q) => 'q=' + encodeURIComponent(q)).join('&'),

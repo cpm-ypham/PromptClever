@@ -5,11 +5,15 @@ extension.js starts one per VS Code window: python suggest_server.py --root <wor
 (the port is a hash of the workspace path; inject.js reads it from the `pts=` query that claude-patch.js adds to
 the panel's webview/index.js URL). Binds 127.0.0.1 only; a browser request is answered only for a VS Code webview
 origin; exits when its stdin closes (the extension host is gone).
+Token (env PC_PROMPT_TOKEN, set by extension.js = claude-patch.js ptq('token'); the panel gets it as `ptk=`): every route
+but /ping needs header X-PT-Token = token, a POST needs Content-Type application/json (never a CORS "simple" request),
+POST /translate-config also an Origin (the panel only). No token in env -> a random one: nothing but /ping answers.
 
-  GET  /ping              -> {"ok", "root", "ready", "files", "symbols", "providers"}
+  GET  /ping[?n=<nonce>]  -> {"ok", "root", "ready", "files", "symbols", "providers"[, "proof": HMAC-SHA256(token, nonce)]}
   POST /suggest  {"text"} -> {"text": "<lines for the prompt>", "items": [...], "ms", "ready", "pending"}
   GET  /translate-config  -> {"endpoint", "timeout", "file"}  (the "Dịch" switch: ../../pc_prompt-translate.json)
-  POST /translate-config {"endpoint", "timeout"} -> saved config (http(s) URL, timeout 1-5 s) or 400 {"error"}
+  POST /translate-config {"endpoint", "timeout"} -> saved config (https:// URL, http:// only to 127.0.0.1 / localhost,
+                          timeout 1-5 s) or 400 {"error"}
   POST /translate {"q": [...], "sl", "tl"} -> {"body": <response of the configured endpoint>} (never a caller URL)
 (no HTTP route runs provider commands with caller-given arguments: the CLI --where below is the only way)
 
@@ -32,10 +36,12 @@ generic hits inside the folder when there are any.
 CLI test: python suggest_server.py --root . --query "fix renderReply in inject.js"   (--where "<args>": a provider command)
 """
 import argparse
+import hmac
 import importlib.util
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -45,7 +51,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 SKIP_DIRS = {'.git', 'node_modules', 'vendor', 'dist', 'build', '__pycache__', '.tmp', '.venv', 'venv',
@@ -614,6 +620,8 @@ class Index:
 # File in the PromptClever folder (gitignored), shared with translate.js (Node side reads it directly).
 TRANSLATE_CONFIG = Path(__file__).resolve().parents[2] / 'pc_prompt-translate.json'
 TIMEOUT_DEF, TIMEOUT_MIN, TIMEOUT_MAX = 3, 1, 5  # s, same as TIMEOUT of translate.js
+# https:// only; http:// only to this machine: a prompt never crosses the network in plaintext (= ENDPOINT_RE of translate.js)
+ENDPOINT_RE = re.compile(r'(https://\S+|http://(127\.0\.0\.1|localhost)(:\d+)?([/?#]\S*)?)', re.I)
 
 
 def norm_translate_config(c):
@@ -626,7 +634,7 @@ def norm_translate_config(c):
     if not timeout > 0:
         timeout = TIMEOUT_DEF
     timeout = min(TIMEOUT_MAX, max(TIMEOUT_MIN, timeout))
-    ok = re.match(r'https?://\S+$', endpoint, re.I) and len(endpoint) <= 500
+    ok = ENDPOINT_RE.fullmatch(endpoint) and len(endpoint) <= 500
     return {'endpoint': endpoint if ok else '', 'timeout': int(timeout) if timeout == int(timeout) else timeout}
 
 
@@ -638,7 +646,7 @@ def translate_config():
 
 
 def save_translate_config(body):
-    """POST /translate-config {"endpoint", "timeout"}: validated (http(s) URL, timeout 1-5 s), then written."""
+    """POST /translate-config {"endpoint", "timeout"}: validated (ENDPOINT_RE, timeout 1-5 s), then written."""
     endpoint = str(body.get('endpoint') or '').strip()
     try:
         timeout = float(body.get('timeout'))
@@ -648,7 +656,7 @@ def save_translate_config(body):
         return 400, {'error': f'timeout phải từ {TIMEOUT_MIN} đến {TIMEOUT_MAX} giây'}
     cfg = norm_translate_config({'endpoint': endpoint, 'timeout': timeout})
     if not cfg['endpoint']:
-        return 400, {'error': 'endpoint phải là URL http(s)://'}
+        return 400, {'error': 'endpoint phải là URL https:// (http:// chỉ cho 127.0.0.1 / localhost)'}
     try:
         TRANSLATE_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     except OSError as e:
@@ -683,7 +691,11 @@ def translate_proxy(body):
         return 502, {'error': str(reason)[:200]}
 
 
-def make_handler(index, port):
+def ping_proof(token, nonce):
+    return hmac.new(token.encode(), nonce.encode(), 'sha256').hexdigest()
+
+
+def make_handler(index, port, token):
     hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
 
     class Handler(BaseHTTPRequestHandler):
@@ -695,6 +707,9 @@ def make_handler(index, port):
             if o is None:
                 return ''
             return o if o.startswith(('vscode-webview://', 'vscode-file://')) else None
+
+        def authed(self):
+            return hmac.compare_digest(self.headers.get('X-PT-Token', ''), token)
 
         def reply(self, code, obj, origin=''):
             body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
@@ -714,7 +729,7 @@ def make_handler(index, port):
             self.send_response(204)
             self.send_header('Access-Control-Allow-Origin', o)
             self.send_header('Access-Control-Allow-Methods', 'GET, POST')
-            self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-PT-Token')
             self.send_header('Access-Control-Allow-Private-Network', 'true')
             self.send_header('Vary', 'Origin')
             self.end_headers()
@@ -723,12 +738,19 @@ def make_handler(index, port):
             o = self.origin()
             if o is None:
                 return self.reply(403, {'error': 'origin'})
+            u = urlsplit(self.path)
+            if u.path == '/ping':
+                r = {'ok': True, 'root': index.root, 'ready': index.ready, 'files': len(index.files),
+                     'symbols': len(index.defs), 'providers': index.pinfo}
+                n = (parse_qs(u.query).get('n') or [''])[0]
+                if 8 <= len(n) <= 64:
+                    r['proof'] = ping_proof(token, n)
+                return self.reply(200, r, o)
+            if not self.authed():
+                return self.reply(403, {'error': 'token'}, o)
             if self.path == '/translate-config':
                 return self.reply(200, dict(translate_config(), file=str(TRANSLATE_CONFIG)), o)
-            if self.path != '/ping':
-                return self.reply(404, {'error': 'not found'}, o)
-            self.reply(200, {'ok': True, 'root': index.root, 'ready': index.ready, 'files': len(index.files),
-                             'symbols': len(index.defs), 'providers': index.pinfo}, o)
+            self.reply(404, {'error': 'not found'}, o)
 
         def do_POST(self):
             o = self.origin()
@@ -736,6 +758,12 @@ def make_handler(index, port):
                 return self.reply(403, {'error': 'origin'})
             if self.path not in ('/suggest', '/translate', '/translate-config'):
                 return self.reply(404, {'error': 'not found'}, o)
+            if not self.authed():
+                return self.reply(403, {'error': 'token'}, o)
+            if not self.headers.get('Content-Type', '').lower().startswith('application/json'):
+                return self.reply(415, {'error': 'Content-Type application/json'}, o)
+            if self.path == '/translate-config' and not o:
+                return self.reply(403, {'error': 'origin'}, o)
             n = int(self.headers.get('Content-Length') or 0)
             if n > 65536:
                 return self.reply(413, {'error': 'too large'}, o)
@@ -790,16 +818,19 @@ def main():
             print(r['text'] or '(nothing)') if budget is None else None
             print(f'query {"cold" if budget is None else "warm"}: {r["ms"]} ms, pending {r["pending"]}')
         return 0
+    token = os.environ.pop('PC_PROMPT_TOKEN', '') or secrets.token_hex(16)
     try:
-        srv = Server(('127.0.0.1', a.port), make_handler(index, a.port))
+        srv = Server(('127.0.0.1', a.port), make_handler(index, a.port, token))
     except OSError:
-        try:  # port taken: fine when it is our server for the same workspace (another window)
-            other = json.loads(urlopen(f'http://127.0.0.1:{a.port}/ping', timeout=2).read())
-            if os.path.normcase(other.get('root', '')) == os.path.normcase(index.root):
+        try:  # port taken: fine when it is our server for the same workspace (another window): it proves the token
+            nonce = secrets.token_hex(16)
+            other = json.loads(urlopen(f'http://127.0.0.1:{a.port}/ping?n={nonce}', timeout=2).read())
+            if (os.path.normcase(other.get('root', '')) == os.path.normcase(index.root)
+                    and hmac.compare_digest(str(other.get('proof', '')), ping_proof(token, nonce))):
                 return 0
         except Exception:
             pass
-        print(f'port {a.port} in use by another program', file=sys.stderr)
+        print(f'port {a.port} in use by another program (it does not prove the token of this workspace)', file=sys.stderr)
         return 2
     threading.Thread(target=index.build, daemon=True).start()
     index.start_providers()

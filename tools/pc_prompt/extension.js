@@ -131,10 +131,11 @@ async function syncClaudePatch(undo) {
 }
 
 // Suggest server (suggest_server.py): one per window, port = suggestPort(workspace path); the patched Claude Code
-// computes the same port into its panel's index.js URL (claude-patch.js PTS_EXPR), whatever the activation order.
+// computes the same port + token into its panel's index.js URL (claude-patch.js ptq), whatever the activation order.
+// The token goes to the server in env PC_PROMPT_TOKEN (not argv: visible to other processes).
 // The same workspace in 2 windows shares one server; a minute check restarts it when its owner window closed.
 // stdin stays open: the server exits when this extension host is gone.
-const { suggestPort } = require('./claude-patch');
+const { suggestPort, suggestToken } = require('./claude-patch');
 function startSuggest(context) {
     const cfg = vscode.workspace.getConfiguration('promptTranslate');
     const folder = (vscode.workspace.workspaceFolders || [])[0];
@@ -147,7 +148,7 @@ function startSuggest(context) {
     const spawn = () => {
         if (child || stopped) return;
         const c = child = require('child_process').spawn(python, [script, '--root', root, '--port', String(port)],
-            { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+            { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, env: Object.assign({}, process.env, { PC_PROMPT_TOKEN: suggestToken(root) }) });
         let err = '';
         c.stderr.on('data', (d) => { err += d; });
         c.on('error', (e) => { err = e.message; });

@@ -198,24 +198,38 @@
         else if (had) { had.focus(); had.setSelectionRange(s, e); }
     }
 
-    // ---- Suggest: workspace search of suggest_server.py (port from the `pts=` query of this script's URL) ----
+    // ---- Suggest: workspace search of suggest_server.py (port + token from the `pts=` / `ptk=` query of this script's URL) ----
     // The context box is filled from the VI box text (identifiers / paths are the same before and after translation)
     // while it is "auto": typing in it makes it manual, emptying it makes it auto again.
     // Suggest On: Final prompt = Prompt (translation) + blank line + Suggest context.
-    const SG_PORT = (() => {
+    const [SG_PORT, SG_TOKEN] = (() => {
         for (const el of document.querySelectorAll('script[src*="index.js"], link[href*="index.js"]')) {
-            const m = /[?&]pts=(\d+)/.exec(el.src || el.href);
-            if (m) return +m[1];
+            const m = /[?&]pts=(\d+)&ptk=([0-9a-f]{32})/.exec(el.src || el.href);
+            if (m) return [+m[1], m[2]];
         }
-        return 0;
+        return [0, ''];
     })();
 
     // ---- Translation endpoint: config + requests through suggest_server.py (the webview CSP opens 127.0.0.1 only) ----
     const SG_URL = (p) => `http://127.0.0.1:${SG_PORT}${p}`;
+    // Before the first request: the server on SG_PORT must prove it knows SG_TOKEN (HMAC of a fresh nonce), so another
+    // program that took the port first never gets a prompt. Failure -> checked again on the next request.
+    let sgCheck = null;
+    const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const sgVerify = () => sgCheck || (sgCheck = (async () => {
+        const n = hex(crypto.getRandomValues(new Uint8Array(16)));
+        const d = await fetch(SG_URL('/ping?n=' + n)).then((r) => r.json());
+        const enc = new TextEncoder();
+        const key = await crypto.subtle.importKey('raw', enc.encode(SG_TOKEN), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        if (d.proof !== hex(await crypto.subtle.sign('HMAC', key, enc.encode(n)))) throw new Error(`port ${SG_PORT}: không phải suggest server của workspace này`);
+    })().catch((e) => { sgCheck = null; throw e; }));
+    // Every request: token header; a body is JSON (Content-Type application/json: never a CORS "simple" request).
+    const sgFetch = (p, o = {}) => sgVerify().then(() => fetch(SG_URL(p), Object.assign({}, o, {
+        headers: Object.assign({ 'X-PT-Token': SG_TOKEN }, o.body ? { 'Content-Type': 'application/json' } : {}) })));
     let tcfg = null; // {endpoint, timeout} as saved
-    const loadCfg = () => (SG_PORT ? fetch(SG_URL('/translate-config')).then((r) => r.json()).then((c) => (tcfg = T.normConfig(c))) : Promise.reject(new Error('no server')));
+    const loadCfg = () => (SG_PORT ? sgFetch('/translate-config').then((r) => r.json()).then((c) => (tcfg = T.normConfig(c))) : Promise.reject(new Error('no server')));
     const proxyPost = async (q, sl, tl, signal) => {
-        const r = await fetch(SG_URL('/translate'), { method: 'POST', body: JSON.stringify({ q, sl, tl }), signal });
+        const r = await sgFetch('/translate', { method: 'POST', body: JSON.stringify({ q, sl, tl }), signal });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || typeof d.body !== 'string') throw new Error(d.error || `HTTP ${r.status}`);
         return d.body;
@@ -257,12 +271,12 @@
             const close = (v) => { modal.remove(); resolve(v); };
             const save = async () => {
                 const endpoint = ep.value.trim(), timeout = Number(to.value);
-                if (!/^https?:\/\/\S+$/i.test(endpoint)) return (err.textContent = 'Endpoint phải là URL http(s)://');
+                if (!T.normConfig({ endpoint }).endpoint) return (err.textContent = 'Endpoint phải là URL https:// (http:// chỉ cho 127.0.0.1 / localhost)');
                 if (!(timeout >= T.TIMEOUT.min && timeout <= T.TIMEOUT.max)) return (err.textContent = `Timeout phải từ ${T.TIMEOUT.min} đến ${T.TIMEOUT.max} giây`);
                 ok.disabled = true;
                 err.textContent = '';
                 try {
-                    const r = await fetch(SG_URL('/translate-config'), { method: 'POST', body: JSON.stringify({ endpoint, timeout }) });
+                    const r = await sgFetch('/translate-config', { method: 'POST', body: JSON.stringify({ endpoint, timeout }) });
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
                     tcfg = T.normConfig(d);
@@ -305,7 +319,7 @@
         const ask = (n) => {
             clearTimeout(to);
             to = setTimeout(() => ctrl.abort(), 1500);
-            return fetch(`http://127.0.0.1:${SG_PORT}/suggest`, { method: 'POST', body: JSON.stringify({ text: vi, en }), signal: ctrl.signal })
+            return sgFetch('/suggest', { method: 'POST', body: JSON.stringify({ text: vi, en }), signal: ctrl.signal })
                 .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
                 .then((r) => {
                     if (!r.pending || n >= 20 || !ctxAuto || ta.value !== vi || sgCtrl !== ctrl) return r;

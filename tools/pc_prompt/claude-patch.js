@@ -1,7 +1,7 @@
 'use strict';
 // Patch the installed Claude Code VS Code extension(s) so its prompt panel gets the VI -> EN box of inject.js:
 //   webview/index.js  + block (translate.js + inject.js) between markers
-//   extension.js      CSP of the webview + connect-src for 127.0.0.1 (suggest server, also the proxy of the translation endpoint)
+//   extension.js      CSP of the webview + connect-src for 127.0.0.1:<port> (suggest server, also the proxy of the translation endpoint)
 // Idempotent; a Claude Code update installs a new folder -> extension.js re-patches it on start.
 // CLI: node claude-patch.js [--undo] [--check]
 const fs = require('fs');
@@ -11,26 +11,56 @@ const path = require('path');
 const MARK_S = '/*prompt-translate:start*/';
 const MARK_E = '/*prompt-translate:end*/';
 const CSP_ANCHOR = 'content="default-src \'none\'; ${';
-// The local suggest server only (suggest_server.py, any port on 127.0.0.1): translation requests go through its /translate.
-const CSP_ADD = 'connect-src http://127.0.0.1:*; ';
+// Embedded into Claude Code's extension.js (by toString, between the /*pt:s*/ /*pt:e*/ markers that PT_RM removes):
+// no comments, backticks or `$` inside. Same values in this extension (ptq(k, root)) and in Claude Code's panel HTML:
+//   'port'  -> suggest server port = 41000 + sha1(workspace path) % 8000
+//   'csp'   -> "connect-src http://127.0.0.1:<port>; " (that one port only, not every local service)
+//   'token' -> HMAC-SHA256(~/.pc_prompt-key, workspace path) (32 hex): the suggest server answers only requests carrying it
+//              (X-PT-Token) and proves it knows it on /ping?n=<nonce>; the key file is created once (random, mode 600)
+//   'q'     -> "&pts=<port>&ptk=<token>" for the index.js URL
+// Computed inside Claude Code when it builds the panel HTML: a panel restored before this extension activated gets them too.
+function ptq(k, root) {
+    try {
+        if (root === undefined) {
+            var f = require('vscode').workspace.workspaceFolders;
+            if (!f || !f[0] || f[0].uri.scheme !== 'file') return '';
+            root = f[0].uri.fsPath;
+        }
+        var c = require('crypto'), fs = require('fs'), r = String(root).toLowerCase();
+        var port = 41000 + c.createHash('sha1').update(r).digest().readUInt16BE(0) % 8000;
+        if (k === 'port') return port;
+        if (k === 'csp') return 'connect-src http://127.0.0.1:' + port + '; ';
+        var file = require('path').join(require('os').homedir(), '.pc_prompt-key');
+        try { fs.writeFileSync(file, c.randomBytes(32).toString('hex'), { flag: 'wx', mode: 384 }); } catch (e) { }
+        var tok = c.createHmac('sha256', fs.readFileSync(file, 'utf8').trim()).update(r).digest('hex').slice(0, 32);
+        return k === 'token' ? tok : '&pts=' + port + '&ptk=' + tok;
+    } catch (e) { return ''; }
+}
+const ptExpr = (k) => '/*pt:s*/(' + ptq.toString() + ')("' + k + '")/*pt:e*/';
+const suggestPort = (root) => ptq('port', root);
+const suggestToken = (root) => ptq('token', root);
+const CSP_ADD = '${' + ptExpr('csp') + '}';
 const CSP_OLD = [ // earlier patches: removed
+    'connect-src http://127.0.0.1:*; ',
     'connect-src https://clients5.google.com https://translate.googleapis.com http://127.0.0.1:*; ',
     'connect-src https://clients5.google.com https://translate.googleapis.com; ',
 ];
 // Cache-bust: the panel's <script src> of webview/index.js gets ?v=<panel load time>, so a newly opened panel
 // never runs a cached copy of an older patch. No match (Claude Code changed its HTML) -> skipped, not an error.
-// '&pts=<port>' tells inject.js the port of its window's suggest server. Computed inside Claude Code's own extension
-// (PTS_EXPR, same formula as suggestPort below) when it builds the panel HTML: a panel restored before this extension
-// activated gets it too (a globalThis value set by this extension was not there yet: no Suggest after Reload Window).
-const suggestPort = (root) => 41000 + require('crypto').createHash('sha1').update(root.toLowerCase()).digest().readUInt16BE(0) % 8000;
-const PTS_EXPR = '(function(){try{var f=require("vscode").workspace.workspaceFolders;if(!f||!f[0]||f[0].uri.scheme!=="file")return"";'
-    + 'return"&pts="+(41000+require("crypto").createHash("sha1").update(f[0].uri.fsPath.toLowerCase()).digest().readUInt16BE(0)%8000)}catch(e){return""}})()';
-const SRC_BUST = '?v=${Date.now()}${' + PTS_EXPR + '}';
+// ptExpr('q') adds the port + token of its window's suggest server for inject.js.
+const SRC_BUST = '?v=${Date.now()}${' + ptExpr('q') + '}';
 const SRC_RE = /(<script id="\$\{\w+\}" nonce="\$\{\w+\}" src="\$\{\w+\})"/;
 // Claude Code >= 2.1.3xx: index.js is fetched by <link rel="modulepreload"> + a script added on load, both from one
 // webview URI built in getHtmlForWebview -> the query goes on that URI (`c=e.asWebviewUri(l)`), so both get it.
-const URI_BUST = '.with({query:"v="+Date.now()+' + PTS_EXPR + '})';
-const BUST_OLD = ['?v=${Date.now()}"', '.with({query:"v="+Date.now()})', // earlier patches: removed
+const URI_BUST = '.with({query:"v="+Date.now()+' + ptExpr('q') + '})';
+// Removal of the marked parts of any earlier ptq version (SRC / URI forms first: the CSP form matches inside them).
+const PT_RM = [[/\?v=\$\{Date\.now\(\)\}\$\{\/\*pt:s\*\/[\s\S]*?\/\*pt:e\*\/\}"/g, '"'],
+    [/\.with\(\{query:"v="\+Date\.now\(\)\+\/\*pt:s\*\/[\s\S]*?\/\*pt:e\*\/\}\)/g, ''],
+    [/\$\{\/\*pt:s\*\/[\s\S]*?\/\*pt:e\*\/\}/g, '']];
+const PTS_OLD = '(function(){try{var f=require("vscode").workspace.workspaceFolders;if(!f||!f[0]||f[0].uri.scheme!=="file")return"";'
+    + 'return"&pts="+(41000+require("crypto").createHash("sha1").update(f[0].uri.fsPath.toLowerCase()).digest().readUInt16BE(0)%8000)}catch(e){return""}})()';
+const BUST_OLD = ['?v=${Date.now()}${' + PTS_OLD + '}"', '.with({query:"v="+Date.now()+' + PTS_OLD + '})',
+    '?v=${Date.now()}"', '.with({query:"v="+Date.now()})', // earlier patches: removed
     '?v=${Date.now()}${globalThis.__ptSuggest||""}"', '.with({query:"v="+Date.now()+(globalThis.__ptSuggest||"")})'];
 const URI_RE = /(\b([\w$]+)=[\w$]+\.Uri\.joinPath\(this\.extensionUri,"webview","index\.js"\),[\w$]+=[\w$]+\.asWebviewUri\(\2\))/;
 
@@ -85,17 +115,17 @@ function patchAll({ undo = false, check = false, src } = {}) {
             const e0 = fs.readFileSync(ext, 'utf8');
             const w1 = undo ? strip(w0) : strip(w0) + blk;
             let e1 = e0;
-            for (const add of [CSP_ADD, ...CSP_OLD]) e1 = e1.split(CSP_ANCHOR.replace("${", add + '${')).join(CSP_ANCHOR);
+            for (const [re, to] of PT_RM) e1 = e1.replace(re, to);
+            for (const add of CSP_OLD) e1 = e1.split(CSP_ANCHOR.replace('${', add + '${')).join(CSP_ANCHOR);
             for (const b of BUST_OLD) e1 = e1.split(b).join(b.endsWith('"') ? '"' : '');
             if (!undo) {
                 const n = e1.split(CSP_ANCHOR).length - 1;
                 if (n !== 1) throw new Error(`CSP anchor found ${n}× in extension.js (expected 1): Claude Code changed, patch not applied`);
-                e1 = e1.replace(CSP_ANCHOR, CSP_ANCHOR.replace('${', CSP_ADD + '${'));
+                e1 = e1.replace(CSP_ANCHOR, () => CSP_ANCHOR.replace('${', () => CSP_ADD + '${'));
             }
-            e1 = e1.split(SRC_BUST + '"').join('"').split(URI_BUST).join('');
             if (!undo) {
                 const busted = SRC_RE.test(e1) || URI_RE.test(e1);
-                e1 = e1.replace(SRC_RE, `$1${SRC_BUST}"`).replace(URI_RE, (m) => m + URI_BUST);
+                e1 = e1.replace(SRC_RE, (m, a) => a + SRC_BUST + '"').replace(URI_RE, (m) => m + URI_BUST);
                 if (!busted) r.warn = 'no cache-bust anchor: a reload may run a cached index.js';
             }
             r.changed = w1 !== w0 || e1 !== e0;
@@ -108,7 +138,7 @@ function patchAll({ undo = false, check = false, src } = {}) {
     });
 }
 
-module.exports = { patchAll, claudeDirs, editorRoots, suggestPort };
+module.exports = { patchAll, claudeDirs, editorRoots, suggestPort, suggestToken, ptq, strip };
 
 if (require.main === module) {
     const undo = process.argv.includes('--undo');

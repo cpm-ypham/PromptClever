@@ -5,7 +5,8 @@ Script + a translation endpoint the user sets (Google `translate_a` format, e.g.
 
 > **Experimental, not installed by default — read before installing.** This extension patches Claude Code's own
 > extension files (panel script + webview CSP): not a supported extension point, may break on any Claude Code update,
-> may conflict with Anthropic's terms, and lets the logged-in webview connect to `127.0.0.1`.
+> may conflict with Anthropic's terms, and lets the logged-in webview connect to `127.0.0.1:<port>` (its suggest server only).
+> Saving `inject.js` / `translate.js` in the repo re-patches the panel: pulled code runs in the logged-in panel unreviewed.
 > **With "Dịch" On, everything you type in the box (and replies you translate) is sent to the endpoint you set** (e.g. an unofficial Google Translate one) —
 > do not use it on code you may not share with a third party. `install.js` needs `--accept-risks`;
 > `install.js --uninstall` restores Claude Code's files.
@@ -45,12 +46,17 @@ parallel with the translation) by the local suggest server; a send empties it. E
 ("⏳ chờ gợi ý, xong sẽ tự gửi") then sends.
 
 **Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): `extension.js` starts one per VS Code window on
-`127.0.0.1:<port>` (port = hash of the workspace path, 41000–48999), passes the port to the panel as `pts=` in the query of its
+`127.0.0.1:<port>` (port = hash of the workspace path, 41000–48999), passes port + token to the panel as `pts=` / `ptk=` in the query of its
 `webview/index.js` URL (computed by the patched `getHtmlForWebview` inside Claude Code itself, same formula, so a panel restored
 before this extension activated has it too; no workspace folder → none, the box says so), restarts it when gone (check every minute; the same workspace in 2 windows
 shares one), and the server exits when its stdin closes (extension host gone). Settings: `promptTranslate.suggest` (default true),
 `promptTranslate.python` (default `python` / `python3`). Security: binds 127.0.0.1 only, `Host` must be `127.0.0.1|localhost:<port>`
-(DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); read-only.
+(DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); every route but `/ping`
+needs header `X-PT-Token` = HMAC-SHA256(random key `~/.pc_prompt-key`, workspace path) (env `PC_PROMPT_TOKEN` of the server,
+`ptk=` of the panel), a POST `Content-Type: application/json` (no CORS "simple" request), `POST /translate-config` an Origin too
+(the panel only, not another process). Before its first request the panel checks the server proves the token
+(`/ping?n=<nonce>` → HMAC): a program that took the predictable port first gets nothing; the extension's own restart does the same check.
+Only writes: `pc_prompt-translate.json`.
 Index: files from `git ls-files -co --exclude-standard` per repo (nested repos / submodules included, also a nested repo the parent `.gitignore` ignores, e.g. `.claude/promptclever`; no git → walk), skipping
 `vendor`, `node_modules`, `dist`, `build`, `cache`, `storage`, `.tmp`…; definitions (function / class / def / const …) of code files
 ≤ 400 KB by one regex; first build ~0.5 s warm (e.g. 2 451 files, 5 322 names), re-listed in the background after 20 s,
@@ -89,7 +95,8 @@ endpoint is set back to Off on load. Switching the option re-fills the prompt fr
 Endpoint format (Google `translate_a`): the request is `<endpoint>&sl=..&tl=..` (`?` when the URL has none), POST `q=…`;
 an URL with `/translate_a/single` (gtx) gets one `q` and answers `[[["en","vi"],…]]`, any other one `q` per line and answers
 `["text", …]` / `[["text","vi"], …]`. The webview never calls it directly: `POST /translate` of the suggest server forwards to the
-configured endpoint only (never a URL given by the caller) with its timeout, so the CSP opens `127.0.0.1` only.
+configured endpoint only (never a URL given by the caller) with its timeout, so the CSP opens `127.0.0.1:<port>` only.
+Endpoint: `https://` only; `http://` only to `127.0.0.1` / `localhost` (no prompt in plaintext on the network).
 
 ## Vietnamese block below each English reply
 
@@ -108,8 +115,8 @@ Claude's "Copy response" still copies the English original.
 
 How: `claude-patch.js` patches the installed Claude Code extension (every `~/{.vscode,.vscode-insiders,.antigravity-ide,.antigravity,.cursor,.windsurf}/extensions/anthropic.claude-code-*`, i.e. VS Code and its forks; `--undo` / uninstall in one editor unpatches all of them):
 - `webview/index.js` + one block between `/*prompt-translate:start*/ … :end*/` = `translate.js` + `inject.js`;
-- `extension.js`: the webview CSP gets `connect-src http://127.0.0.1:*` (the suggest server, also the proxy of the translation endpoint; default `'none'` blocks the fetch).
-  Only that host is opened (earlier patches with the two Google hosts are replaced on re-patch, i.e. `install.js --accept-risks`); the CSP anchor must occur exactly once, else nothing is patched and a warning is shown.
+- `extension.js`: the webview CSP gets `connect-src http://127.0.0.1:<port>` (that workspace's suggest server only, port computed in the panel HTML like `pts=`; also the proxy of the translation endpoint; default `'none'` blocks the fetch).
+  Only that port is opened (a `127.0.0.1:*` of an earlier patch is replaced) (earlier patches with the two Google hosts are replaced on re-patch, i.e. `install.js --accept-risks`); the CSP anchor must occur exactly once, else nothing is patched and a warning is shown.
 
 Originals are kept as `*.pt-orig` on first patch. On VS Code start the extension re-applies the patch (a Claude Code update installs a fresh
 folder) and offers "Reload Window". Commands "Gắn ô dịch vào Claude Code" / "Gỡ ô dịch khỏi Claude Code" (the latter also sets
