@@ -22,8 +22,20 @@ the core runs without it and its writer creates it.
            from the next session
   ignore   <root>/.gitignore: /.tmp/ (state, logs, handoff of the hooks)
   skills   tools/pc_skills.py --write: skills/<name>/SKILL.md (+ project part) → <root>/.claude/skills/<name>/SKILL.md
+
+Safety of a write (--install / --auto, only when something is to change):
+  preflight  every JSON file it would merge must parse and every target must be writable; else nothing is written,
+             one `error:` line each, exit 2
+  backup     every project file it may change (settings.json, .gitignore, install targets) → .tmp/pc_setup-backup/<time>/
+             (+ manifest.json: files that did not exist); the last BACKUP_KEEP backups are kept
+  verify     after the write: settings.json + JSON targets parse, core copy and install targets byte-equal to their
+             sources (integrity of the update)
+  rollback   an exception or a failed verify → backed-up files restored, new files (and a new core copy) removed,
+             `rollback:` line, exit 1.  Manual restore: pc_setup.py --rollback [<backup folder>] (default: the latest)
 """
+import hashlib
 import json
+import time
 import os
 import re
 import shutil
@@ -207,12 +219,139 @@ def step_skills(write, quiet):
     return ['skills: pc_skills.py --write (.claude/skills/ copies missing or stale)']
 
 
+BACKUP_DIR = ROOT / '.tmp' / 'pc_setup-backup'
+BACKUP_KEEP = 5
+
+
+def touched_files():
+    """Project files a write may change (relative to ROOT)."""
+    rels = ['.claude/settings.json', '.gitignore']
+    rels += [p.relative_to(INSTALL).as_posix() for p in INSTALL.rglob('*') if p.is_file() and '__pycache__' not in p.parts]
+    return rels
+
+
+def preflight():
+    """Problems that must stop a write before anything changes."""
+    errors = []
+    for rel in touched_files():
+        path = ROOT / rel
+        if path.suffix == '.json' and path.is_file():
+            try:
+                json.loads(path.read_text(encoding='utf-8'))
+            except ValueError as e:
+                errors.append(f'error: {rel} is not valid JSON ({e}); fix it, nothing was changed')
+        probe = path if path.exists() else next((p for p in path.parents if p.exists()), ROOT)
+        if not os.access(probe, os.W_OK):
+            errors.append(f'error: {rel} not writable ({probe})')
+    return errors
+
+
+def backup():
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    dst = BACKUP_DIR / stamp
+    n = 1
+    while dst.exists():
+        dst = BACKUP_DIR / f'{stamp}-{n}'
+        n += 1
+    missing = []
+    for rel in touched_files():
+        src = ROOT / rel
+        if src.is_file():
+            (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst / rel)
+        else:
+            missing.append(rel)
+    dst.mkdir(parents=True, exist_ok=True)
+    core_new = not (TARGET / 'tools' / 'pc_setup.py').is_file() and TARGET.resolve() != CORE
+    save_json(dst / 'manifest.json', {'missing': missing, 'core_new': core_new})
+    for old in sorted(p for p in BACKUP_DIR.iterdir() if p.is_dir())[:-BACKUP_KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
+    return dst
+
+
+def rollback(src):
+    """Restore a backup folder: saved files back, files that did not exist removed, a new core copy removed."""
+    man = load_json(src / 'manifest.json')
+    for p in src.rglob('*'):
+        if p.is_file() and p.name != 'manifest.json':
+            rel = p.relative_to(src)
+            (ROOT / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, ROOT / rel)
+    for rel in man.get('missing', []):
+        (ROOT / rel).unlink(missing_ok=True)
+    if man.get('core_new') and TARGET.resolve() != CORE:
+        shutil.rmtree(TARGET, ignore_errors=True)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify():
+    """Problems after a write: unreadable JSON, core copy or install targets differing from their source."""
+    bad = []
+    for rel in touched_files():
+        path = ROOT / rel
+        if path.suffix == '.json' and path.is_file():
+            try:
+                json.loads(path.read_text(encoding='utf-8'))
+            except ValueError:
+                bad.append(f'{rel} not valid JSON after the write')
+    if TARGET.resolve() != CORE and TARGET.is_dir():
+        for src in CORE.rglob('*'):
+            parts = src.relative_to(CORE).parts
+            if not src.is_file() or any(p in ('.git', '__pycache__', 'node_modules') for p in parts) or src.suffix in ('.vsix', '.xlsx') \
+                    or src.name.startswith('~$'):
+                continue
+            dst = TARGET.joinpath(*parts)
+            if not dst.is_file() or digest(dst) != digest(src):
+                bad.append(f'core copy {"/".join(parts)} missing or differs from the source')
+    for src in INSTALL.rglob('*'):
+        if not src.is_file() or src.suffix == '.json' or '__pycache__' in src.parts:
+            continue
+        rel = src.relative_to(INSTALL).as_posix()
+        dst = ROOT / rel
+        want = with_mark(src.read_text(encoding='utf-8'), rel, src.suffix) or src.read_text(encoding='utf-8')
+        have = dst.read_text(encoding='utf-8') if dst.is_file() else None
+        if have is not None and have != want and MARK.format(rel=rel) in have:
+            bad.append(f'{rel} differs from install/{rel} after the write')
+    return bad
+
+
+def plan_all(write, auto, fresh):
+    todo = step_core(write) + step_install(write) + step_hooks(write) + step_ignore(write)
+    return todo + step_skills(write, auto and not fresh)
+
+
 def main(argv):
     auto, check = '--auto' in argv, '--check' in argv
     write = auto or '--write' in argv or '--install' in argv
+    if '--rollback' in argv:
+        i = argv.index('--rollback')
+        src = Path(argv[i + 1]) if i + 1 < len(argv) else max((p for p in BACKUP_DIR.glob('*') if p.is_dir()), default=None)
+        if not src or not (src / 'manifest.json').is_file():
+            print('rollback: no backup found in .tmp/pc_setup-backup/')
+            return 1
+        rollback(src)
+        print(f'rollback: restored {src}')
+        return 0
     fresh = not (TARGET / 'tools' / 'pc_setup.py').is_file()
-    todo = step_core(write) + step_install(write) + step_hooks(write) + step_ignore(write)
-    todo += step_skills(write, auto and not fresh)
+    errors = preflight()  # before the plan too: a broken settings.json cannot even be read
+    if errors:
+        print(('PromptClever setup: ' if auto else '') + '\n'.join(errors))
+        return 0 if auto else 2  # SessionStart: report only, never fail the session start
+    todo = plan_all(False, auto, fresh)
+    if write and todo:
+        saved = backup()
+        try:
+            todo = plan_all(True, auto, fresh)
+            bad = verify()
+        except Exception as e:  # any failure mid-write → back to the state before
+            bad = [f'{type(e).__name__}: {e}']
+        if bad:
+            rollback(saved)
+            print(f'PromptClever setup rollback: {"; ".join(bad)} → restored {saved.relative_to(ROOT).as_posix()}')
+            return 1
     if auto:
         if todo:
             print(f'PromptClever setup: {len(todo)} item(s) (python .claude/promptclever/tools/pc_setup.py lists what is '

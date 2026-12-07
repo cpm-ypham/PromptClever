@@ -12,8 +12,12 @@ path = its cwd) is checked:
   - an ancestor of the scope (project root, `app/` …) searched → out of scope (it covers other areas);
   - another area → allowed only when the prompt names it (its path, its keyword, its last folder name as a word)
     or, for one file, when that file's path appeared in a tool result of this turn (in-scope code points there).
-Out of scope: `scope.mode` "log" → one JSON line in .tmp/scope.log, the call runs; "deny" → also blocked with the
-reason. Subagent transcripts carry no user prompt → no scope.
+Out of scope: `scope.mode` "log" → one JSON line in .tmp/scope.log, the call runs; "warn" → also the reason as
+additionalContext to the model, the call still runs (rollout step between log and deny); "deny" → also blocked with
+the reason. Subagents: a call with its own transcript (<session>/subagents/agent-<id>.jsonl) or with `agent_id`
+gets the scope of the main agent's running turn (the user's prompt of <session>.jsonl); the brief written by the main
+agent never widens it, a path seen in a tool result of the main turn or of the subagent links that file; log field
+`agent` names the subagent.
 
 Config (.claude/promptclever.json `scope`): enabled, mode, keywords {word: folder}, areas [globs], external
 {name: {env, default}} (folders outside the project, e.g. a read-only old version), log.
@@ -81,18 +85,8 @@ def config():
 
 
 def tail_rows(path):
-    with open(path, 'rb') as f:
-        f.seek(0, 2)
-        size = f.tell()
-        f.seek(max(0, size - TAIL_BYTES))
-        lines = f.read().decode('utf-8', 'replace').split('\n')
-    rows = []
-    for line in lines[1:] if size > TAIL_BYTES else lines:
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            pass
-    return rows
+    import pc_claude  # tools/ on sys.path
+    return pc_claude.read_rows(path, tail_bytes=TAIL_BYTES)
 
 
 def texts(row):
@@ -202,11 +196,26 @@ def linked(path, root, results):
     return bool(rel) and rel in low
 
 
+def subagent_rows(hook):
+    """(rows holding the user's prompt, subagent rows or None). A subagent call comes either with its own transcript
+    (<session>/subagents/agent-<id>.jsonl, no user prompt in it) or with `agent_id` + the session transcript."""
+    import pc_claude  # tools/ on sys.path
+    path = hook['transcript_path']
+    parent = pc_claude.parent_transcript(path)
+    if parent:
+        return tail_rows(parent), tail_rows(path)
+    rows = tail_rows(path)
+    own = pc_claude.subagent_transcript(path, hook.get('agent_id'))
+    return rows, (tail_rows(own) if own else [] if hook.get('agent_id') else None)
+
+
 def check(hook, cfg_tuple=None):
     """→ list of violations [{target, area, why}] for one PreToolUse payload."""
     cfg, root, keywords, areas, external = cfg_tuple or config()
-    rows = tail_rows(hook['transcript_path'])
+    rows, sub = subagent_rows(hook)
     prompt, ide, results = turn(rows)
+    if sub is not None:  # subagent call: scope of the main agent's running turn; results of both count as links
+        results += '\n' + '\n'.join(t for r in sub[1:] if r.get('type') == 'user' for t in texts(r))
     if prompt is None:
         return [], None, None, ''
     scope, label = scope_of(prompt, ide, root, keywords, areas)
@@ -255,19 +264,24 @@ def main():
             for b in bad:
                 f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'sid': hook.get('session_id', '')[:8],
                                     'mode': mode, 'tool': hook.get('tool_name'), 'scope': rel(scope), 'by': label,
+                                    'agent': hook.get('agent_id') or ('sub' if '/subagents/' in
+                                                                      hook.get('transcript_path', '').replace('\\', '/') else ''),
                                     'target': rel(b['target']), 'area': b['area'], 'why': b['why'],
                                     'input': json.dumps(hook.get('tool_input'), ensure_ascii=False)[:300],
                                     'prompt': prompt[:120]}, ensure_ascii=False) + '\n')
     except OSError:
         pass
-    if mode != 'deny':
+    if mode not in ('warn', 'deny'):
         return
+    import pc_claude  # tools/ on sys.path
     lines = '; '.join(f"{rel(b['target'])} ({b['why']})" for b in bad)
     reason = (f"Out of scope `{rel(scope)}` (from {'the prompt keyword ' + label if label != 'ide' else 'the IDE file'}): {lines}. "
               "Stay inside the scope; leave it only when the prompt names the other place or a result of this turn "
               "points to that exact file (open only that file). Otherwise ask the user ONE question.")
-    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                                             'permissionDecisionReason': reason}}))
+    if mode == 'warn':  # the call runs; the model sees the note
+        print(pc_claude.hook_output('PreToolUse', context='Scope warning (call allowed). ' + reason))
+    else:
+        print(pc_claude.hook_output('PreToolUse', deny=reason))
 
 
 def report(argv):

@@ -8,22 +8,44 @@
                               `repos`; relative to ROOT, e.g. "app/*") holding a `.git`
   pc_config.projects_dir()    Claude Code folder of this project (session transcripts *.jsonl)
   pc_config.memory_dir()      Claude Code auto-memory folder of this project
+ROOT / CORE / CONFIG are pathlib Paths made on first access (module __getattr__): a hook that only reads the config
+never imports pathlib (~7 ms of its start-up); ROOT_S / CORE_S / CONFIG_S are the same as str.
 """
 import json
-import re
-from pathlib import Path
+import os
 
-CORE = Path(__file__).resolve().parents[1]
-ROOT = next((p.parent for p in CORE.parents if p.name == '.claude'), Path.cwd())
-CONFIG = ROOT / '.claude' / 'promptclever.json'
+CORE_S = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _root():
+    d = os.path.dirname(CORE_S)
+    while True:
+        if os.path.basename(d) == '.claude':
+            return os.path.dirname(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            return os.getcwd()
+        d = parent
+
+
+ROOT_S = _root()
+CONFIG_S = os.path.join(ROOT_S, '.claude', 'promptclever.json')
 _cache = None
+
+
+def __getattr__(name):
+    if name in ('ROOT', 'CORE', 'CONFIG'):
+        from pathlib import Path
+        return Path(globals()[name + '_S'])
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def config():
     global _cache
     if _cache is None:
         try:
-            _cache = json.loads(CONFIG.read_text(encoding='utf-8'))
+            with open(CONFIG_S, encoding='utf-8') as f:
+                _cache = json.load(f)
         except (OSError, ValueError):
             _cache = {}
     return _cache
@@ -40,9 +62,11 @@ def get(key, default=None):
 
 def repos(patterns=None):
     """patterns: globs of nested repos; None = config `repos`."""
-    out = [ROOT, CORE]
+    from pathlib import Path
+    root = Path(ROOT_S)
+    out = [root, Path(CORE_S)]
     for pattern in get('repos', []) if patterns is None else patterns:
-        out += sorted(p for p in ROOT.glob(pattern) if p.is_dir())
+        out += sorted(p for p in root.glob(pattern) if p.is_dir())
     seen, res = set(), []
     for d in out:
         if d not in seen and (d / '.git').exists():
@@ -52,8 +76,9 @@ def repos(patterns=None):
 
 
 def projects_dir():
-    """Claude Code's folder of this project (session transcripts *.jsonl): ~/.claude/projects/<root, non-alphanumerics → ->."""
-    return Path.home() / '.claude' / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', str(ROOT))
+    """Claude Code's folder of this project (session transcripts *.jsonl): see pc_claude.projects_dir."""
+    import pc_claude  # same folder
+    return pc_claude.projects_dir(ROOT_S)
 
 
 def memory_dir():

@@ -72,7 +72,8 @@ write it; you do not need to create it.
   `/skill-report` how well the skill router works · `/clean-tmp` clean `.tmp/`.
 - **Tools** (`tools/`, options with `--help` or `tools/README.md`): `pc_blocks.py <file> [name]` exact code blocks ·
   `pc_handoff.py` session handoff · `pc_costbench.py`, `pc_waste.py`, `pc_grepbench.py`, `pc_rulesload.py`,
-  `pc_memcheck.py` self-measure on past transcripts · `pc_hooktest.py --save` before editing a hook, run again after.
+  `pc_memcheck.py` self-measure on past transcripts · `pc_hooktest.py --save` before editing a hook, run again after ·
+  `pc_report.py --html` before / after dashboard of the standard metrics · `tests/run.py` fixture tests + hook latency.
 - **VS Code extensions** (optional): `node .claude/promptclever/tools/pc_prompt/install.js` (Vietnamese prompt → English),
   then "Developer: Reload Window"; `tools/pc_autoclear/` auto `/clear` (see its folder).
 
@@ -133,7 +134,8 @@ không cần tạo tay.
   `/skill-report` skill router hoạt động thế nào · `/clean-tmp` dọn `.tmp/`.
 - **Tool** (`tools/`, tuỳ chọn xem `--help` hoặc `tools/README.md`): `pc_blocks.py <file> [tên]` lấy đúng khối code ·
   `pc_handoff.py` bàn giao phiên · `pc_costbench.py`, `pc_waste.py`, `pc_grepbench.py`, `pc_rulesload.py`,
-  `pc_memcheck.py` tự đo trên transcript cũ · `pc_hooktest.py --save` trước khi sửa hook, chạy lại sau khi sửa.
+  `pc_memcheck.py` tự đo trên transcript cũ · `pc_hooktest.py --save` trước khi sửa hook, chạy lại sau khi sửa ·
+  `pc_report.py --html` dashboard trước / sau theo bộ chỉ số chuẩn · `tests/run.py` test fixture + độ trễ hook.
 - **Extension VS Code** (không bắt buộc): `node .claude/promptclever/tools/pc_prompt/install.js` (prompt tiếng Việt → tiếng Anh),
   rồi "Developer: Reload Window"; `tools/pc_autoclear/` tự `/clear` (xem thư mục của nó).
 
@@ -148,7 +150,10 @@ Xoá các hook PromptClever trong `.claude/settings.json` (lệnh có chứa `pr
 ```
 .claude-plugin/plugin.json   plugin manifest (skeleton)
 hooks/                       hook scripts + README.md (what each does, how it was measured)
-tools/                       self-measure and support tools + README.md (options, output)
+tools/                       self-measure and support tools + README.md (options, output); tools/pc_claude.py = the only
+                             module reading Claude Code's own files (transcripts, credentials, usage API, hook JSON)
+tests/                       run.py + fixtures/*.json: every hook in a temp project (no real data), result + P95 latency;
+                             CI on Linux / macOS / Windows (.github/workflows/test.yml)
 skills/<name>/               generic skills (SKILL.md + scripts/): the source; tools/pc_skills.py copies each SKILL.md
                              into the project's .claude/skills/<name>/ (SessionStart --sync), where Claude Code finds skills
 install/<path>              every file PromptClever needs outside the core, at its project path (.claude/promptclever.json,
@@ -192,4 +197,9 @@ Before a public release:
 3. Ship the generic skills under `skills/` (done: `skill-report`, `token`, `tool`, `clean-tmp`, `learn`, `verify` with
    its project plugin from `.claude/promptclever.json` `verify.plugin`; next: the core of `where`), installed by
    `tools/pc_skills.py` (wired as a SessionStart hook: `--sync`). Project values of the moved skills: `tools/pc_config.py`.
-4. Tests (`tools/pc_hooktest.py` fixtures without a real transcript), license, English-only messages.
+4. Done: fixture tests `tests/run.py` (every hook in a temp project, false positive + false negative cases, installer
+   install / rerun / broken JSON / rollback, P95 latency per hook vs budget), CI on Linux / macOS / Windows;
+   installer preflight + backup + verify + rollback; Claude Code access behind `tools/pc_claude.py`; scope `mode: warn`;
+   metrics + dashboard `tools/pc_report.py`; English messages of pc_tokens (project wording in config `tokens`);
+   sanitized real-transcript regression fixtures (`tests/harvest.py` → `tests/fixtures/real_shell.json`); subagent
+   calls checked by the scope guard. Left: a second project's numbers.

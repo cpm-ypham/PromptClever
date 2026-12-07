@@ -23,19 +23,18 @@ the latest patch, never a cached one; a panel already open keeps its code. Neith
 
 A textarea sits right above the Claude Code prompt. Type Vietnamese; 0.3 s after the last keystroke the English translation
 replaces the prompt content. Speed: a Google request takes 0.4–1.3 s (median ~0.9 s, measured 2026-12-03), so only lines not
-translated before are sent (per-line cache), a new keystroke aborts the running request, and focusing the box pre-opens the connection. `Enter` = **send**, only once the translation of the box's current text has arrived (status ✓): fill the prompt with it + submit (Claude's own `<form onSubmit>` via `requestSubmit()`; no form → a synthetic Enter) + once the send is confirmed (Claude's prompt emptied within 1 s) the VI box ("Prompt") and the context box ("Suggest context", even when typed by hand) are emptied, focus stays in the VI box for the next prompt; a prompt not emptied 1 s after the single submit shows "chưa gửi được" and both boxes keep their text (Enter is ignored during that 1 s check; text typed in it is never cleared). No translation yet (still typing, request running) → the translation starts now (if not running), the status shows "⏳ chờ bản dịch, xong sẽ tự gửi" and it is **sent by itself** when it arrives (no second Enter); an edit of the box, Esc, the switch or a translation error cancels that auto-send; empty VI box + Enter does nothing. Vietnamese IME (Telex / Unikey / EVKey): Enter while composing waits for
+translated before are sent (per-line cache), a new keystroke aborts the running request, and focusing the box pre-opens the connection. `Enter` = **send**, only once the translation of the box's current text has arrived (status ✓): fill the prompt with it + submit (Claude's own `<form onSubmit>` via `requestSubmit()`; no form → a synthetic Enter) + once the send is confirmed (Claude's prompt emptied within 1 s) the VI box ("Prompt") and the Suggest context are emptied, focus stays in the VI box for the next prompt; a prompt not emptied 1 s after the single submit shows "chưa gửi được" and both boxes keep their text (Enter is ignored during that 1 s check; text typed in it is never cleared). No translation yet (still typing, request running) → the translation starts now (if not running), the status shows "⏳ chờ bản dịch, xong sẽ tự gửi" and it is **sent by itself** when it arrives (no second Enter); an edit of the box, Esc, the switch or a translation error cancels that auto-send; empty VI box + Enter does nothing. Vietnamese IME (Telex / Unikey / EVKey): Enter while composing waits for
 `compositionend` (300 ms fallback) before that check; input within 600 ms after a send is ignored (no second send). `Shift+Enter` = new line, `Esc` = clear the VI box.
 `Ctrl+Z` in the prompt undoes a replacement. @-mention chips in the prompt are replaced too.
 
 **Layout** (above Claude's input, `z-index` over its background layer): "Prompt" label + Dịch / Suggest switches (right) /
-VI box (grows to 150px) / "Suggest context" box (2 lines, grows to 100px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused). Line breaks
+VI box (grows to 150px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused). Line breaks
 of the box reach the prompt as Shift+Enter breaks (`insertLineBreak`), never joined lines.
 
-**Suggest on / off** (switch right of Dịch, `localStorage` key `pt-suggest`, default Off): On appends the suggestion (kept in a hidden "Suggest context" box, not shown: the text is already in "Final prompt")
+**Suggest on / off** (switch right of Dịch, `localStorage` key `pt-suggest`, default Off): On appends the suggestion (kept in a variable, no input box: the text is already in "Final prompt"; the old box is commented out in `inject.js`)
 so **Final prompt = Prompt (translated) + line break + Suggest context**; Off leaves the
-prompt with the translation only. The box is filled automatically (0.3 s after the last keystroke, from the VI box text, in
-parallel with the translation) by the local suggest server; typing in it makes it manual (no auto fill, the prompt follows the
-edit), emptying it makes it automatic again; a send empties it. Enter while a suggestion is running waits for it
+prompt with the translation only. The suggestion is filled automatically (0.3 s after the last keystroke, from the VI box text, in
+parallel with the translation) by the local suggest server; a send empties it. Enter while a suggestion is running waits for it
 ("⏳ chờ gợi ý, xong sẽ tự gửi") then sends.
 
 **Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): `extension.js` starts one per VS Code window on
@@ -45,7 +44,7 @@ before this extension activated has it too; no workspace folder → none, the bo
 shares one), and the server exits when its stdin closes (extension host gone). Settings: `promptTranslate.suggest` (default true),
 `promptTranslate.python` (default `python` / `python3`). Security: binds 127.0.0.1 only, `Host` must be `127.0.0.1|localhost:<port>`
 (DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); read-only.
-Index: files from `git ls-files -co --exclude-standard` per repo (nested repos / submodules included; no git → walk), skipping
+Index: files from `git ls-files -co --exclude-standard` per repo (nested repos / submodules included, also a nested repo the parent `.gitignore` ignores, e.g. `.claude/promptclever`; no git → walk), skipping
 `vendor`, `node_modules`, `dist`, `build`, `cache`, `storage`, `.tmp`…; definitions (function / class / def / const …) of code files
 ≤ 400 KB by one regex; first build ~0.5 s warm (ftrackv2: 2 451 files, 5 322 names), re-listed in the background after 20 s,
 only changed files re-parsed; a query takes 1–5 ms. Lookup = exact names only (prose → file ranking lost to simpler baselines,

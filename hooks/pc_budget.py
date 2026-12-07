@@ -198,21 +198,8 @@ def replay(n_files):
 
 
 def tail_rows(path):
-    with open(path, 'rb') as f:
-        f.seek(0, 2)
-        size = f.tell()
-        f.seek(max(0, size - TAIL_BYTES))
-        data = f.read().decode('utf-8', 'replace')
-    lines = data.split('\n')
-    if size > TAIL_BYTES:
-        lines = lines[1:]
-    rows = []
-    for line in lines:
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            pass
-    return rows
+    import pc_claude  # tools/ on sys.path
+    return pc_claude.read_rows(path, tail_bytes=TAIL_BYTES)
 
 
 def save(state):

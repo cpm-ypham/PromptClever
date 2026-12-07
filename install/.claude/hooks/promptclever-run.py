@@ -3,14 +3,24 @@ Source: .claude/promptclever/install/.claude/hooks/promptclever-run.py, put in p
   python -S .claude/hooks/promptclever-run.py <path under .claude/promptclever> [args…]
 Missing core (repo cloned without it) -> exit 0 silently, so its hooks are skipped instead of failing
 (a missing script makes python exit 2, which blocks the tool / Stop).
-Present -> runs the script in this process: same argv, stdin, stdout, exit code."""
-import pathlib, runpy, sys
+Present -> runs the script in this process: same argv, stdin, stdout, exit code. A script whose name is a free module
+name runs from its cached bytecode (__pycache__, run_module) instead of being compiled on every call (~5 ms for a
+400-line hook); os.path, not pathlib, keeps start-up light. Env PROMPTCLEVER_CORE = core folder (tests)."""
+import os
+import runpy
+import sys
 
 if len(sys.argv) < 2:
     sys.exit(0)
-script = pathlib.Path(__file__).resolve().parents[1] / 'promptclever' / sys.argv[1]
-if not script.is_file():
+core = os.environ.get('PROMPTCLEVER_CORE') or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'promptclever')
+script = os.path.join(core, *sys.argv[1].replace('\\', '/').split('/'))
+if not os.path.isfile(script):
     sys.exit(0)
-sys.argv = [str(script)] + sys.argv[2:]
-sys.path[0] = str(script.parent)
-runpy.run_path(str(script), run_name='__main__')
+sys.argv = [script] + sys.argv[2:]
+sys.path[0] = os.path.dirname(script)
+name, ext = os.path.splitext(os.path.basename(script))
+if ext == '.py' and name.isidentifier() and name not in sys.modules and name not in sys.builtin_module_names:
+    runpy.run_module(name, run_name='__main__', alter_sys=True)
+else:
+    runpy.run_path(script, run_name='__main__')

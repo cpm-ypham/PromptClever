@@ -3,3 +3,4 @@ __pycache__/
 *.vsix
 node_modules/
 ~$*
+IMPROVE*.md

@@ -30,9 +30,10 @@
 .pt-box .pt-label{display:block;font-size:11px;font-weight:600;opacity:.8;user-select:none;}
 .pt-box .pt-label.pt-next{margin:8px 0 3px;}
 .pt-box .pt-label.pt-final{margin:8px 0 3px;}
+/* "Suggest context" input removed (suggestion kept in ctxText):
 .pt-box textarea.pt-ctx{display:block;min-height:calc(2.8em + 14px);max-height:100px;padding-right:8px;
   border:1px solid var(--vscode-widget-border,rgba(127,127,127,.4))!important;border-radius:6px;background:var(--vscode-input-background);}
-.pt-box textarea.pt-ctx:focus{border-color:var(--vscode-focusBorder)!important;}
+.pt-box textarea.pt-ctx:focus{border-color:var(--vscode-focusBorder)!important;} */
 .pt-box .pt-switch{appearance:none;-webkit-appearance:none;position:relative;width:28px;height:16px;margin:0;flex:none;
   border-radius:8px;background:rgba(127,127,127,.45);cursor:pointer;transition:background .15s;outline:none;}
 .pt-box .pt-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;
@@ -87,9 +88,11 @@
         if (forEl) { forEl.id = forEl.id || 'pt-' + Math.random().toString(36).slice(2, 8); l.htmlFor = forEl.id; }
         return l;
     };
-    const ctxTa = document.createElement('textarea');
-    ctxTa.rows = 2; // 2 lines by default, grows with the text up to 100px (CSS field-sizing, JS fallback below)
-    ctxTa.className = 'pt-ctx';
+    // "Suggest context" input removed: the suggestion lives in ctxText only, compose() appends it to the prompt.
+    // const ctxTa = document.createElement('textarea');
+    // ctxTa.rows = 2; // 2 lines by default, grows with the text up to 100px (CSS field-sizing, JS fallback below)
+    // ctxTa.className = 'pt-ctx';
+    let ctxText = '';
     const label = document.createElement('label');
     label.className = 'pt-sw';
     const sw = document.createElement('input');
@@ -112,11 +115,12 @@
     sgText.textContent = 'Suggest';
     sgLabel.append(sgText, sgSw);
     opt.append(mkLabel(LABELS.input, '', ta), label, sgLabel);
-    const ctxWrap = document.createElement('div');
-    ctxWrap.className = 'pt-ctx-wrap';
-    ctxWrap.append(ctxTa);
-    const ctxLabel = mkLabel(LABELS.ctx, 'pt-next', ctxTa);
-    box.append(opt, field, ctxLabel, ctxWrap, mkLabel(LABELS.final, 'pt-final'));
+    // const ctxWrap = document.createElement('div');
+    // ctxWrap.className = 'pt-ctx-wrap';
+    // ctxWrap.append(ctxTa);
+    // const ctxLabel = mkLabel(LABELS.ctx, 'pt-next', ctxTa);
+    // box.append(opt, field, ctxLabel, ctxWrap, mkLabel(LABELS.final, 'pt-final'));
+    box.append(opt, field, mkLabel(LABELS.final, 'pt-final'));
     ta.placeholder = translateOn ? PLACEHOLDER.on : PLACEHOLDER.off;
 
     // Prompt filter of the Off mode: the box text -> the prompt text. Identity for now.
@@ -127,16 +131,17 @@
     const setStatus = (t, err) => { status.textContent = t; status.classList.toggle('err', !!err); status.title = err ? t : ''; };
     // CSS field-sizing grows the box without JS; otherwise 2 forced layouts per keystroke.
     const autosize = CSS.supports('field-sizing', 'content') ? () => {} : () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 150) + 'px'; };
-    if (!CSS.supports('field-sizing', 'content')) ctxTa.addEventListener('input', () => {
-        ctxTa.style.height = 'auto';
-        ctxTa.style.height = Math.min(ctxTa.scrollHeight + 2, 100) + 'px';
-    });
+    // if (!CSS.supports('field-sizing', 'content')) ctxTa.addEventListener('input', () => {
+    //     ctxTa.style.height = 'auto';
+    //     ctxTa.style.height = Math.min(ctxTa.scrollHeight + 2, 100) + 'px';
+    // });
     const findPrompt = () => document.querySelector(PROMPT);
     // Empty the VI box (programmatic: no input event, so the prompt is not rewritten) and the context box when it is auto /
     // shown; `sent` (after Enter) empties the context box always: the next prompt gets its own context.
     const clearBox = (sent) => {
         ta.value = ''; last = { vi: '', en: '' }; autosize();
-        if (sent || ctxAuto || sgSw.checked) { ctxTa.value = ''; ctxTa.style.height = ''; ctxAuto = true; ctxFor = null; }
+        // if (sent || ctxAuto || sgSw.checked) { ctxTa.value = ''; ctxTa.style.height = ''; ctxAuto = true; ctxFor = null; }
+        ctxText = ''; ctxFor = null;
     };
 
     function caretToEnd(p) {
@@ -155,7 +160,8 @@
         const p = findPrompt();
         if (!p) return setStatus('không thấy ô prompt Claude', true);
         en = compose(en);
-        const had = [ta, ctxTa].find((x) => x === document.activeElement); // focus goes back to the box being typed in
+        // const had = [ta, ctxTa].find((x) => x === document.activeElement); // focus goes back to the box being typed in
+        const had = ta === document.activeElement ? ta : null; // focus goes back to the VI box
         const s = had && had.selectionStart, e = had && had.selectionEnd;
         p.focus();
         const r = document.createRange();
@@ -185,10 +191,11 @@
         }
         return 0;
     })();
-    const SG_HINT = SG_PORT ? 'Tự điền file / hàm / đường dẫn nhắc trong prompt (sửa tay được; xoá trống = tự điền lại)'
-        : 'Chưa có suggest server: mở panel Claude mới (hoặc Reload Window)';
-    let ctxAuto = true, ctxFor = null, sgFor = null, sgCtrl = null, sgBusy = null, ctxTimer = 0;
-    const compose = (en) => (sgSw.checked && ctxTa.value.trim() && en.trim() ? en.replace(/\s+$/, '') + '\n' + ctxTa.value.trim() : en);
+    // const SG_HINT = SG_PORT ? 'Tự điền file / hàm / đường dẫn nhắc trong prompt (sửa tay được; xoá trống = tự điền lại)'
+    //     : 'Chưa có suggest server: mở panel Claude mới (hoặc Reload Window)';
+    // ctxAuto stays true now that the context cannot be typed by hand (was false while the box held manual text).
+    let ctxAuto = true, ctxFor = null, sgFor = null, sgCtrl = null, sgBusy = null;
+    const compose = (en) => (sgSw.checked && ctxText.trim() && en.trim() ? en.replace(/\s+$/, '') + '\n' + ctxText.trim() : en);
     // A suggestion is for the VI text + its English translation once there (the server looks plain English words up as
     // table / route names): asked at the first pause, asked again when the translation arrives.
     const sgEn = (vi) => (translateOn && last.vi === vi ? last.en : '');
@@ -212,7 +219,7 @@
                 .then((r) => {
                     if (!r.pending || n >= 20 || !ctxAuto || ta.value !== vi || sgCtrl !== ctrl) return r;
                     clearTimeout(to);
-                    ctxTa.value = r.text || '';
+                    ctxText = r.text || '';
                     if (last.vi === vi) writePrompt(last.en, false);
                     return new Promise((res) => setTimeout(res, 100)).then(() => ask(n + 1));
                 });
@@ -220,12 +227,12 @@
         const p = sgBusy = ask(0)
             .then((r) => {
                 if (!ctxAuto || ta.value !== vi) return;
-                ctxTa.value = r.text || '';
-                ctxTa.placeholder = r.ready === false ? 'Suggest server đang lập chỉ mục workspace, gõ tiếp để gợi ý lại' : SG_HINT;
+                ctxText = r.text || '';
+                // ctxTa.placeholder = r.ready === false ? 'Suggest server đang lập chỉ mục workspace, gõ tiếp để gợi ý lại' : SG_HINT;
                 ctxFor = key;
             }, () => {
                 if (sgCtrl !== ctrl) return; // replaced by a newer request
-                ctxTa.placeholder = 'Suggest server không trả lời (127.0.0.1:' + SG_PORT + ')';
+                // ctxTa.placeholder = 'Suggest server không trả lời (127.0.0.1:' + SG_PORT + ')';
                 ctxFor = key; // no retry loop: the next edit asks again
             })
             .finally(() => {
@@ -375,36 +382,36 @@
     });
     for (const ev of ['keyup', 'keypress']) ta.addEventListener(ev, (e) => e.stopPropagation());
     // Context box: keys stay in it (otherwise Claude's type-anywhere handler moves them into its prompt).
-    for (const ev of ['keydown', 'keyup', 'keypress']) ctxTa.addEventListener(ev, (e) => e.stopPropagation());
+    // for (const ev of ['keydown', 'keyup', 'keypress']) ctxTa.addEventListener(ev, (e) => e.stopPropagation());
     // Inline + !important: the box must be visible whatever the webview CSS does (the stylesheet rule alone was not).
     const imp = (el, css) => Object.entries(css).forEach(([k, v]) => el.style.setProperty(k, v, 'important'));
-    imp(ctxWrap, { display: 'block', border: '1px solid rgba(127,127,127,.5)', 'border-radius': '6px',
-        background: 'var(--vscode-input-background, rgba(127,127,127,.08))', 'min-height': '46px', overflow: 'hidden' });
-    imp(ctxTa, { display: 'block', width: '100%', 'min-height': '44px', 'max-height': '100px', border: '0', margin: '0',
-        background: 'transparent', color: 'var(--vscode-input-foreground, inherit)', visibility: 'visible', opacity: '1' });
-    const showCtx = () => {
-        // The context box stays in the DOM (holds the suggestion that compose() appends) but is never shown:
-        // the same text is already in "Final prompt".
-        ctxLabel.style.setProperty('display', 'none', 'important');
-        ctxWrap.style.setProperty('display', 'none', 'important');
-    };
-    showCtx();
-    ctxTa.placeholder = SG_HINT;
+    // imp(ctxWrap, { display: 'block', border: '1px solid rgba(127,127,127,.5)', 'border-radius': '6px',
+    //     background: 'var(--vscode-input-background, rgba(127,127,127,.08))', 'min-height': '46px', overflow: 'hidden' });
+    // imp(ctxTa, { display: 'block', width: '100%', 'min-height': '44px', 'max-height': '100px', border: '0', margin: '0',
+    //     background: 'transparent', color: 'var(--vscode-input-foreground, inherit)', visibility: 'visible', opacity: '1' });
+    // const showCtx = () => {
+    //     // The context box stays in the DOM (holds the suggestion that compose() appends) but is never shown:
+    //     // the same text is already in "Final prompt".
+    //     ctxLabel.style.setProperty('display', 'none', 'important');
+    //     ctxWrap.style.setProperty('display', 'none', 'important');
+    // };
+    // showCtx();
+    // ctxTa.placeholder = SG_HINT;
     sgSw.addEventListener('change', () => {
         store('pt-suggest', sgSw.checked ? '1' : '0');
-        showCtx();
+        // showCtx();
         if (sgSw.checked && ta.value.trim()) suggest(ta.value); // fills the context, then rewrites the prompt
         if (last.vi) writePrompt(last.en, false); // Off: the prompt drops the context
     });
     // Typed in the context box: manual (no auto fill) until emptied; the prompt follows after a pause.
-    ctxTa.addEventListener('input', () => {
-        ctxAuto = !ctxTa.value.trim();
-        ctxFor = ctxAuto ? null : sgKey(ta.value);
-        clearTimeout(ctxTimer);
-        ctxTimer = setTimeout(() => { if (last.vi) writePrompt(last.en, false); else if (ctxAuto && ta.value.trim()) suggest(ta.value); }, DELAY);
-    });
-    ctxTa.addEventListener('focus', () => ctxWrap.style.setProperty('border-color', 'var(--vscode-focusBorder)', 'important'));
-    ctxTa.addEventListener('blur', () => ctxWrap.style.setProperty('border-color', 'rgba(127,127,127,.5)', 'important'));
+    // ctxTa.addEventListener('input', () => {
+    //     ctxAuto = !ctxTa.value.trim();
+    //     ctxFor = ctxAuto ? null : sgKey(ta.value);
+    //     clearTimeout(ctxTimer);
+    //     ctxTimer = setTimeout(() => { if (last.vi) writePrompt(last.en, false); else if (ctxAuto && ta.value.trim()) suggest(ta.value); }, DELAY);
+    // });
+    // ctxTa.addEventListener('focus', () => ctxWrap.style.setProperty('border-color', 'var(--vscode-focusBorder)', 'important'));
+    // ctxTa.addEventListener('blur', () => ctxWrap.style.setProperty('border-color', 'rgba(127,127,127,.5)', 'important'));
 
     // React re-renders the input area (new session, view switch): keep the box mounted right above it.
     function mount() {

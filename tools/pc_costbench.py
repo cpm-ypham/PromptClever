@@ -56,9 +56,8 @@ def call_cost(c, model=None):
 
 
 def default_dir():
-    cwd = os.getcwd()
-    name = ''.join(ch if ch.isalnum() else '-' for ch in cwd)
-    return Path.home() / '.claude' / 'projects' / name
+    import pc_claude  # same folder
+    return pc_claude.projects_dir(os.getcwd())
 
 
 MAIN_TYPES = ('user', 'assistant')
@@ -69,20 +68,8 @@ def read_rows(path, types=MAIN_TYPES):
 
     Every caller reads only user / assistant rows; attachment / api-request-* rows are ~45 % of the bytes,
     so a line without the '"type":"<t>"' text is skipped unparsed (the type is checked again after parsing)."""
-    marks = tuple(f'"type":"{t}"'.encode() for t in types) if types else None
-    rows = []
-    with open(path, 'rb') as f:
-        for line in f:
-            line = line.strip()
-            if not line or (marks and not any(m in line for m in marks)):
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not types or (isinstance(row, dict) and row.get('type') in types):
-                rows.append(row)
-    return rows
+    import pc_claude  # same folder
+    return pc_claude.read_rows(path, types)
 
 
 def is_prompt(row):
@@ -184,12 +171,11 @@ def turns_of(session_file):
     rows = read_rows(session_file)
     starts = [(i, r) for i, r in enumerate(rows) if is_prompt(r)]
     subs = []
-    sub_dir = session_file.with_suffix('') / 'subagents'
-    if sub_dir.is_dir():
-        for f in sorted(sub_dir.glob('*.jsonl')):
-            sc = calls_of(read_rows(f))
-            if sc:
-                subs.append(sc)
+    import pc_claude  # same folder
+    for f in pc_claude.subagent_transcripts(session_file):
+        sc = calls_of(read_rows(f))
+        if sc:
+            subs.append(sc)
     turns = []
     for k, (i, prompt) in enumerate(starts):
         end_i = starts[k + 1][0] if k + 1 < len(starts) else len(rows)

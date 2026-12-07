@@ -14,6 +14,7 @@ from pathlib import Path
 
 KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))  # pc_costbench.price (one price table)
+import pc_claude  # noqa: E402  Claude Code files (transcripts, credentials, usage API)
 
 HANDOFF_TOKENS = 2_000       # .tmp/handoff.md injected after /clear (~6 KB)
 COLD_MIN = 20_000            # cache a fresh session must write at least (project rules + CLAUDE.md)
@@ -22,21 +23,23 @@ CTX_CLEAR = 130_000          # context of the last call at / above this → CLEA
 IDLE_HINT_MIN = 30_000       # cache re-written after a break worth a "cache expired" hint
 WINDOW_H = 5                 # plan usage window (hours)
 WARN_PCT = 80                # 5 h window used % that gets a ⚠️
-TZ = timezone(timedelta(hours=7))  # times shown in UTC+7
+import pc_config  # noqa: E402  project config (.claude/promptclever.json `tokens`)
+_tz = pc_config.get('tokens.utc_offset')  # hours; absent = the machine's local time zone
+TZ = timezone(timedelta(hours=_tz)) if isinstance(_tz, (int, float)) else datetime.now().astimezone().tzinfo
 RATE_FILE = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd()) / '.tmp' / 'rate_limits.json'  # time_end of the 5 h window
-USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?skip_spend=1'
 CACHE_FILE = RATE_FILE.parent / 'token_cache.json'  # per transcript: bytes read + calls of the last KEEP_DAYS
 KEEP_DAYS = 8                # calls kept in CACHE_FILE (weekly window + margin)
 PACE_S = 3600                # 5 h % samples kept for the recent pace (forecast of the time it reaches 100%)
-CLEAR_HINT = '🔴⚠️ NÊN /clear: chi phí cache lớn hơn khởi tạo lại (handoff tự nạp)'
+CLEAR_HINT = '🔴⚠️ /clear NOW: re-reading the cache costs more than a fresh start (the handoff loads itself)'
 ROUTER_WAIT_S = 170          # auto /clear waits this long for pc_router.py's /verify (hook timeout 180 in settings.json)
 STARTED = __import__('time').time()  # Stop hook start (router_blocked)
 AUTO_CLEAR = False          # on CLEAR_HINT: open a new tab with the handoff (auto /clear), once per session; off 2026-12-07 (user): warning only
 AUTO_DONE = RATE_FILE.parent / 'auto_clear_done.json'  # session ids already moved to a new tab
-AUTO_PROMPT = 'vừa làm gì'
-AUTO_HOLD = RATE_FILE.parent / 'auto_clear_hold.json'  # .tmp/auto_clear_hold.json: per session, last "⏸ Chưa tự /clear" reasons (shown once)
-STUCK_MIN = 60  # background task running this long → "kiểm tra hoặc TaskStop" in the ⏸ message
-DONE_MARK ='Đã thực hiện và test chạy đúng theo yêu cầu'  # end-of-reply status of a finished task: only then auto /clear
+AUTO_PROMPT = pc_config.get('tokens.auto_prompt') or 'What were we working on?'  # typed into the new conversation
+AUTO_HOLD = RATE_FILE.parent / 'auto_clear_hold.json'  # .tmp/auto_clear_hold.json: per session, last "⏸ No auto /clear yet" reasons (shown once)
+STUCK_MIN = 60  # background task running this long → "check it or TaskStop" in the ⏸ message
+# closing line of a finished task's reply (the project's reply convention): only then auto /clear; '' = not checked
+DONE_MARK = pc_config.get('tokens.done_mark') or ''
 USAGE_EVERY_S = 900        # refresh used % from /api/oauth/usage at most every 15 min
 RETRY_S = 600              # after a failed / empty usage answer, ask again no sooner than this
 HIST_FILE = RATE_FILE.parent / 'usage_cost.json'  # [kind, window end, t, used %, API $ of this machine at t] per usage read
@@ -47,17 +50,7 @@ PLAN_USD = {'pro': 20.0, 'max': 100.0, 'max_20x': 200.0}  # $ / month of the pla
 
 
 def read_lines(path):
-    rows = []
-    with open(path, encoding='utf-8') as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                continue
-    return rows
+    return pc_claude.read_rows(path)
 
 
 def is_prompt(row):
@@ -147,7 +140,7 @@ def clear_advice(rows):
     per_turn = max(MIN_CALLS_PER_TURN, len(calls) / prompts)
     ttl = 60 if last['h1'] else 5
     if n_break <= per_turn or last['ctx'] >= CTX_CLEAR:
-        return f'{CLEAR_HINT} · ngữ cảnh {fmt(last["ctx"])} token'
+        return f'{CLEAR_HINT} · context {fmt(last["ctx"])} tokens'
     return idle_hint(rows, ttl)
 
 
@@ -167,7 +160,7 @@ def idle_hint(rows, ttl):
     cw = int((first['message']['usage']).get('cache_creation_input_tokens') or 0)
     if gap <= ttl or cw < IDLE_HINT_MIN:
         return ''
-    return f'💡 Vừa nghỉ {gap:.0f} phút → cache hết hạn, ghi lại {fmt(cw)} token; lần sau nghỉ >{ttl} phút thì /clear trước'
+    return f'💡 {gap:.0f} min break → cache expired, {fmt(cw)} tokens written again; before a break over {ttl} min, /clear first'
 
 
 def save_rate_limits():
@@ -201,17 +194,14 @@ def fetch_window_end(now):
     ok = saved.get('resets_at') and saved['resets_at'] > now
     if since < (USAGE_EVERY_S if ok else RETRY_S):
         return
-    import urllib.request  # lazy: ~40 ms, needed only when the usage API is actually called
     out = dict(saved, checked_at=now)
     if not ok:
         out['resets_at'] = None
     try:
-        cred = json.loads((Path.home() / '.claude' / '.credentials.json').read_text(encoding='utf-8'))
-        req = urllib.request.Request(USAGE_URL, headers={
-            'Authorization': 'Bearer ' + cred['claudeAiOauth']['accessToken'],
-            'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            usage = json.loads(r.read().decode('utf-8'))
+        oauth = pc_claude.oauth()
+        usage = pc_claude.usage(block=oauth)
+        if not usage:
+            raise ValueError('no usage answer')
         # same answer carries both windows: end (unix s) + utilization (%)
         for end_key, pct_key, name in (('resets_at', 'used_percentage', 'five_hour'),
                                        ('seven_day_end', 'seven_day_pct', 'seven_day')):
@@ -221,8 +211,7 @@ def fetch_window_end(now):
             if win.get('utilization') is not None:
                 out[pct_key] = float(win['utilization'])
         out['saved_at'] = now
-        oauth = cred['claudeAiOauth']
-        out['plan'] = 'max_20x' if '20x' in (oauth.get('rateLimitTier') or '') else oauth.get('subscriptionType')
+        out['plan'] = pc_claude.plan(oauth)
         record_sample(now, out)
         # 5 h % samples of the current window (last PACE_S) → recent pace for the "full at" forecast
         samples = [s for s in out.get('samples') or [] if s[0] >= now - PACE_S and out.get('resets_at') == saved.get('resets_at')]
@@ -254,7 +243,7 @@ def all_calls(now):
         cache = {}
     old = (now - timedelta(days=KEEP_DAYS)).strftime('%Y-%m-%dT%H:%M:%S')
     fresh = {}
-    for f in (Path.home() / '.claude' / 'projects').glob('**/*.jsonl'):
+    for f in pc_claude.all_transcripts():
         try:
             st = f.stat()
         except OSError:
@@ -392,7 +381,7 @@ def fit_weights(kind):
 
 
 def fit_text(kind, label):
-    """'• Trọng số hạn mức …' line: weight of cache read / new input vs output, next to the API price ratio
+    """'• Quota weights …' line: weight of cache read / new input vs output, next to the API price ratio
     (default model; new input ≈ 1h cache write = 2× input). '' without a fit."""
     fit = fit_weights(kind)
     if not fit:
@@ -400,11 +389,11 @@ def fit_text(kind, label):
     from pc_costbench import price
     p_in, p_out, p_cr = price(None)
     w_cr, w_new, w_out = fit['w']
-    head = f'• Trọng số hạn mức {label} ({fit["n"]} mẫu, {fit["windows"]} khung, R² {fit["r2"]:.2f}):'
+    head = f'• Quota weights {label} ({fit["n"]} samples, {fit["windows"]} windows, R² {fit["r2"]:.2f}):'
     if w_out <= 0:  # output dropped by the fit → % per 1M tokens
-        return f'{head} %/1M token: đọc cache {w_cr:.3f} · input mới {w_new:.3f} · output 0'
-    return (f'{head} so với output: đọc cache ×{w_cr / w_out:.4f} (API ×{p_cr / p_out:.4f})'
-            f' · input mới ×{w_new / w_out:.3f} (API ×{2 * p_in / p_out:.3f}) · 1M output = {w_out:.2f}%')
+        return f'{head} %/1M tokens: cache read {w_cr:.3f} · new input {w_new:.3f} · output 0'
+    return (f'{head} vs output: cache read ×{w_cr / w_out:.4f} (API ×{p_cr / p_out:.4f})'
+            f' · new input ×{w_new / w_out:.3f} (API ×{2 * p_in / p_out:.3f}) · 1M output = {w_out:.2f}%')
 
 
 def plan_ratio(week_usd, plan):
@@ -444,14 +433,14 @@ def window_text():
         return []
     start = end - timedelta(hours=WINDOW_H)
     left = int((end - now).total_seconds() // 60)
-    reset = f'{left // 60}h{left % 60:02d}' if left >= 60 else f'{left} phút'
+    reset = f'{left // 60}h{left % 60:02d}' if left >= 60 else f'{left} min'
     seen = datetime.fromtimestamp(int(five.get('saved_at') or 0), TZ)
 
     def used(pct):
-        """(warning mark, ' đã dùng N% (lúc HH:MM) ·') of a window, empty when the % is unknown."""
+        """(warning mark, ' N% used (at HH:MM) ·') of a window, empty when the % is unknown."""
         if pct is None:
             return '', ''
-        return ('⚠️ ' if pct >= WARN_PCT else ''), f' đã dùng {pct:.0f}% (lúc {seen:%H:%M}) ·'
+        return ('⚠️ ' if pct >= WARN_PCT else ''), f' {pct:.0f}% used (at {seen:%H:%M}) ·'
 
     lines = []
     # weekly window: end saved by the same fetch; shown until it passes
@@ -462,26 +451,26 @@ def window_text():
             warn, pct = used(five.get('seven_day_pct'))
             if pct:  # used % vs share of the week already gone
                 gone = (now - (end7 - timedelta(days=7))).total_seconds() / (7 * 86400) * 100
-                pct = pct[:-2] + f' / đã qua {gone:.0f}% tuần ·'
+                pct = pct[:-2] + f' / {gone:.0f}% of the week gone ·'
             full7, ratio = full_cost('7d'), ''
             if full7:
                 n = plan_ratio(full7[0], five.get('plan'))
-                ratio = f' · 100% ≈ ${full7[0]:.0f}' + (f' ≈ {n:.0f}× giá gói' if n else '') + f' ({full7[1]} tuần)'
-            lines.append(f'• {warn}Tuần đến {end7.astimezone(TZ):%d/%m %H:%M}:{pct} {fmt(tokens7)} token'
-                         f' ≈ ${cost7:.2f} giá API{ratio}')
+                ratio = f' · 100% ≈ ${full7[0]:.0f}' + (f' ≈ {n:.0f}× plan price' if n else '') + f' ({full7[1]} weeks)'
+            lines.append(f'• {warn}Week to {end7.astimezone(TZ):%d/%m %H:%M}:{pct} {fmt(tokens7)} tokens'
+                         f' ≈ ${cost7:.2f} API price{ratio}')
     tokens, cost, _ = window_cost(start, now)
     warn, pct = used(five.get('used_percentage'))
     full = full_at(five, start, end)
     full5 = full_cost('5h')
-    full5 = f' · 100% ≈ ${full5[0]:.0f} ({full5[1]} khung)' if full5 else ''
-    lines.append(f'• {warn}Khung 5h {start.astimezone(TZ):%H:%M}–{end.astimezone(TZ):%H:%M}:{pct}'
-                 f' {fmt(tokens)} token ≈ ${cost:.2f} giá API{full5} · reset sau {reset}{full}')
-    lines += [t for t in (fit_text('5h', '5h'), fit_text('7d', 'tuần')) if t]
+    full5 = f' · 100% ≈ ${full5[0]:.0f} ({full5[1]} windows)' if full5 else ''
+    lines.append(f'• {warn}5h window {start.astimezone(TZ):%H:%M}–{end.astimezone(TZ):%H:%M}:{pct}'
+                 f' {fmt(tokens)} tokens ≈ ${cost:.2f} API price{full5} · resets in {reset}{full}')
+    lines += [t for t in (fit_text('5h', '5h'), fit_text('7d', 'week')) if t]
     return lines
 
 
 def full_at(five, start, end):
-    """' · ⏳ hết ~HH:MM' when the 5 h window reaches 100% before its reset at the current pace, else ''.
+    """' · ⏳ full ~HH:MM' when the 5 h window reaches 100% before its reset at the current pace, else ''.
     Pace = change over the samples of the last PACE_S (span ≥ 10 min), else the average since the window start."""
     pct, at = five.get('used_percentage'), five.get('saved_at')
     if pct is None or not at or pct >= 100:
@@ -496,7 +485,7 @@ def full_at(five, start, end):
     t = at + (100 - pct) / rate
     if t >= end.timestamp():
         return ''
-    return f' · ⏳ hết ~{datetime.fromtimestamp(t, TZ):%H:%M}'
+    return f' · ⏳ full ~{datetime.fromtimestamp(t, TZ):%H:%M}'
 
 
 def turn_cost(groups, since):
@@ -528,31 +517,29 @@ def report(transcript):
 
     agents = 0
     groups = [rows]
-    sub_dir = path.with_suffix('') / 'subagents'
-    if sub_dir.is_dir():
-        for f in sub_dir.glob('*.jsonl'):
-            sub_rows = read_lines(f)
-            if add_usage(sub_rows, since, totals, seen):
-                agents += 1
-                groups.append(sub_rows)
+    for f in pc_claude.subagent_transcripts(path):
+        sub_rows = read_lines(f)
+        if add_usage(sub_rows, since, totals, seen):
+            agents += 1
+            groups.append(sub_rows)
 
     total = sum(totals.values())
     if not total:
         return ''
     new = totals['input_tokens'] + totals['cache_creation_input_tokens']
-    detail = [f'cache đọc {fmt(totals["cache_read_input_tokens"])}', f'input mới {fmt(new)}',
+    detail = [f'cache read {fmt(totals["cache_read_input_tokens"])}', f'new input {fmt(new)}',
               f'output {fmt(totals["output_tokens"])}']
     # shown by Claude Code as "Stop says: <text>" (label fixed by Claude Code)
     try:
         costs = turn_cost(groups, since)
-        cost = f' ≈ ${sum(costs):.2f} giá API (Pro: không tính tiền)'
+        cost = f' ≈ ${sum(costs):.2f} API price (not billed on a plan)'
         if agents:  # split: main agent vs subagents
-            detail.append(f'chính ${costs[0]:.2f} · {agents} sub agent ${sum(costs[1:]):.2f}')
+            detail.append(f'main ${costs[0]:.2f} · {agents} subagent(s) ${sum(costs[1:]):.2f}')
     except Exception:
         cost = ''
         if agents:
-            detail.append(f'{agents} sub agent')
-    lines = [f'• Lượt này {fmt(total)} token{cost} ({" · ".join(detail)})']
+            detail.append(f'{agents} subagent(s)')
+    lines = [f'• This turn {fmt(total)} tokens{cost} ({" · ".join(detail)})']
     try:
         lines += window_text()
     except Exception:
@@ -667,17 +654,18 @@ def clear_blockers(transcript, now=None):
     for tid, (what, start) in run.items():
         if tid not in done:
             mins = int((now - start).total_seconds() // 60) if start else -1
-            age = '' if mins < 0 else f' chạy {mins} phút' if mins < 60 else f' chạy {mins // 60} giờ'
-            stuck = ' (kiểm tra hoặc TaskStop)' if mins >= STUCK_MIN else ''
-            out.append(f'{what} nền {tid}{age}{stuck}')
+            age = '' if mins < 0 else f' running {mins} min' if mins < 60 else f' running {mins // 60} h'
+            stuck = ' (check it or TaskStop)' if mins >= STUCK_MIN else ''
+            out.append(f'background {what} {tid}{age}{stuck}')
     if queued > 0:
-        out.append(f'{queued} prompt / thông báo đang chờ trong hàng đợi')
+        out.append(f'{queued} prompt(s) / notification(s) waiting in the queue')
     if wake_until and now < wake_until:
-        out.append('/loop đang hẹn giờ (ScheduleWakeup)')
+        out.append('/loop wake-up scheduled (ScheduleWakeup)')
     if cron_rec or cron_once:
-        out.append(f'{cron_rec + len(cron_once)} cron của phiên còn hiệu lực')
-    if not last_text.rstrip().rstrip('.').endswith(DONE_MARK):  # the closing line, not a quote of it in the middle
-        out.append(f'câu trả lời cuối chưa có «{DONE_MARK}» (còn bước tiếp / câu hỏi)')
+        out.append(f'{cron_rec + len(cron_once)} session cron job(s) still active')
+    # the closing line, not a quote of it in the middle
+    if DONE_MARK and not last_text.rstrip().rstrip('.').endswith(DONE_MARK):
+        out.append(f'last reply does not end with «{DONE_MARK}» (next step / question pending)')
     return out
 
 
@@ -724,7 +712,7 @@ def auto_clear(transcript, session_id):
     if blockers:  # a new conversation would drop them; not marked done → a later Stop without blockers clears
         import re
         # shown once per set of reasons (task ages left out: they change every turn)
-        key = re.sub(r' chạy \d+ (phút|giờ)( \(kiểm tra hoặc TaskStop\))?', '', '; '.join(blockers))
+        key = re.sub(r' running \d+ (min|h)( \(check it or TaskStop\))?', '', '; '.join(blockers))
         try:
             hold = json.loads(AUTO_HOLD.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -734,7 +722,7 @@ def auto_clear(transcript, session_id):
         hold.pop(session_id, None)
         hold[session_id] = key
         AUTO_HOLD.write_text(json.dumps(dict(list(hold.items())[-50:]), ensure_ascii=False), encoding='utf-8')
-        return '\n⏸ Chưa tự /clear: ' + '; '.join(blockers) + ' → sẽ /clear ở lượt sau khi hết'
+        return '\n⏸ No auto /clear yet: ' + '; '.join(blockers) + ' → /clear on a later turn once they are done'
     root = RATE_FILE.parents[1]
     subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'tools' / 'pc_handoff.py'), transcript],
                    cwd=root, capture_output=True, timeout=30)
@@ -746,9 +734,9 @@ def auto_clear(transcript, session_id):
         query = 'title=' + quote(session_title(transcript)) + '&session=' + quote(session_id) + '&ws=' + quote(str(root)) \
             + '&prompt=' + quote(AUTO_PROMPT)
         os.startfile('vscode://local.claude-autoclear/run?' + query)
-        return '\n🔄 Tự /clear (New Conversation, kèm handoff) nếu tab này đang mở phía trước'
+        return '\n🔄 Auto /clear (New Conversation, with the handoff) if this tab is in front'
     os.startfile('vscode://anthropic.claude-code/open?prompt=' + quote(AUTO_PROMPT))
-    return '\n🔄 Đã tự mở hội thoại mới (thay /clear, kèm handoff) → làm tiếp ở tab mới, đóng tab này'
+    return '\n🔄 Opened a new conversation (instead of /clear, with the handoff) → continue in the new tab, close this one'
 
 
 def main():
@@ -761,7 +749,7 @@ def main():
                 fit = fit_weights(kind)
                 n = sum(1 for h in json.loads(HIST_FILE.read_text(encoding='utf-8')) if h[0] == kind and len(h) >= 8) \
                     if HIST_FILE.exists() else 0
-                text = json.dumps(fit) if fit else f'chưa đủ mẫu ({n}/{FIT_MIN})'
+                text = json.dumps(fit) if fit else f'not enough samples ({n}/{FIT_MIN})'
                 sys.stdout.buffer.write(f'{kind}: {text}\n'.encode('utf-8'))
             return
         if len(sys.argv) > 1:

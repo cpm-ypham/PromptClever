@@ -35,8 +35,8 @@ IMAGE_TOK = 1_500   # rough tokens of an image block in a tool result
 
 
 def project_dir():
-    name = ''.join(ch if ch.isalnum() else '-' for ch in str(ROOT))
-    return Path.home() / '.claude' / 'projects' / name
+    import pc_claude  # Claude Code file layout lives only there (tools/ on sys.path)
+    return pc_claude.projects_dir(ROOT)
 
 
 def label(name, inp):

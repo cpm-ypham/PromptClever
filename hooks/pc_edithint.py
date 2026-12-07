@@ -67,7 +67,9 @@ def hit(cmd):
 
 
 def replay(days):
-    root = os.path.expanduser('~/.claude/projects/' + re.sub(r'[^A-Za-z0-9]', '-', str(next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd()))))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+    import pc_claude
+    root = str(pc_claude.projects_dir(next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())))
     cut, total, warned, sess = time.time() - days * 86400, 0, 0, set()
     for f in glob.glob(root + '/**/*.jsonl', recursive=True):
         if os.path.getmtime(f) < cut:

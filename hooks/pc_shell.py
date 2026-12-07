@@ -23,32 +23,59 @@
   non-code filters, pipe output, cut / missing output, a timeout and the marker pass.
 Silent otherwise. Reason goes back to Claude (permissionDecision deny).
 """
-import fnmatch
-import json
 import os
-import pathlib
-import re
-import shlex
-import subprocess
 import sys
+
+_GATE_WORDS = (b'grep', b'egrep', b'rg', b'select-string', b'sls', b'findstr')  # = SEARCH, lower case
+
+
+def may_deny(raw):
+    """False when the raw hook JSON cannot lead to a deny: no Grep tool / search command word (decl / name / schema
+    grep), no heredoc `<<`, no here-string `@'` / `@"`. Bytes only, no json / re (~15 ms of start-up): most commands
+    (ls, git, python …) exit here. A superset: \\u escapes or a word after a JSON escape (\\n) take the full path."""
+    if b'<<' in raw or b"@'" in raw or b'@\\"' in raw or b'\\u' in raw:
+        return True
+    low = raw.lower()
+    for w in _GATE_WORDS:
+        i = low.find(w)
+        while i >= 0:
+            a, b = low[i - 1:i] if i else b'', low[i + len(w):i + len(w) + 1]
+            before = a.isalnum() or a == b'_'
+            if before and i >= 2 and low[i - 2:i - 1] == b'\\':
+                before = False  # \ngrep in JSON = newline + grep
+            if not before and not (b.isalnum() or b == b'_'):
+                return True
+            i = low.find(w, i + 1)
+    return False
+
+
+_RAW = None
+if __name__ == '__main__':
+    _RAW = sys.stdin.buffer.read()
+    if not may_deny(_RAW):
+        sys.exit(0)
+
+import json  # noqa: E402
+import re  # noqa: E402
+
+SEARCH = r"\b(grep|egrep|rg|Select-String|sls|findstr)\b"
 
 PS_ARG_HERESTRING = re.compile(r"\b(python|py|php|node)(\.exe)?\b[^\n|;]*?\s-\s+@['\"]\s*$", re.I | re.M)
 HEREDOC = re.compile(r"(?<![<\w'\"])<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
-SEARCH = r"\b(grep|egrep|rg|Select-String|sls|findstr)\b"
-ROOT = next((p.parent for p in pathlib.Path(__file__).resolve().parents if p.name == '.claude'), pathlib.Path.cwd())
-sys.path.insert(0, str(ROOT / '.claude' / 'promptclever' / 'tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'tools'))
 import pc_config  # noqa: E402
+ROOT = pc_config.ROOT_S  # str: pathlib only on the name-search path
 
 # Files never to search (config shell.deny_search): files = list, or files_from = a JSON {name: file} (ftrackv2: the schema
 # dumps of .claude/schemas.json, also indexed by where.py); allow = regex of a command / path that may (ftrackv2: v1);
 # reason = the deny text ({files} = their list).
 DENY = pc_config.get('shell.deny_search', {}) or {}
 try:
-    SCHEMA_FILES = tuple(DENY.get('files') or json.loads((ROOT / DENY['files_from']).read_text(encoding='utf-8')).values())
+    SCHEMA_FILES = tuple(DENY.get('files') or json.loads(open(os.path.join(ROOT, DENY['files_from']), encoding='utf-8').read()).values())
 except (OSError, ValueError, KeyError, TypeError):
     SCHEMA_FILES = ()
 # file name as a path (not inside a grep pattern)
-SCHEMA = (r"(?:" + '|'.join(re.escape(pathlib.PurePosixPath(f).name) for f in SCHEMA_FILES)
+SCHEMA = (r"(?:" + '|'.join(re.escape(f.rsplit('/', 1)[-1]) for f in SCHEMA_FILES)
           + r")(?=[\"']?(?:\s|$|[;|&)]))")
 SQL_GREP = re.compile(SEARCH + r"[^\n;|&]*?(?<![\w.\-/\\:])[^\s|]*?(?<![\w-])" + SCHEMA
                       + r"|" + SCHEMA + r"\s*\|\s*" + SEARCH, re.I) if SCHEMA_FILES else None
@@ -99,7 +126,7 @@ NAME_REASON = NAME_CFG.get('reason', (
     "Grep of plain name(s) {names} answered by `{cmd}` instead (checked now: its output below holds all {hits} "
     "line(s) the grep would print, plus definitions and enclosing blocks) — use it, do not re-run the grep. "
     "Next time call where.py first. Regex / case-insensitive really needed: add `# {marker}` to a Bash grep."))
-CWD = pathlib.Path.cwd()  # set from the hook input in main()
+CWD = os.getcwd()  # set from the hook input in main()
 
 
 def plain_names(patterns):
@@ -120,9 +147,10 @@ def root_rel(path):
     m = re.match(r'^/([a-zA-Z])/(.*)', p)  # Git Bash /d/… → d:/…
     if m:
         p = f'{m[1]}:/{m[2]}'
-    full = pathlib.Path(p) if re.match(r'^[a-zA-Z]:/', p) or p.startswith('/') else CWD / p
+    import pathlib
+    full = p if re.match(r'^[a-zA-Z]:/', p) or p.startswith('/') else os.path.join(CWD, p)
     try:
-        rel = pathlib.PurePath(os.path.normpath(str(full))).relative_to(os.path.normpath(str(ROOT))).as_posix()
+        rel = pathlib.PurePath(os.path.normpath(full)).relative_to(os.path.normpath(str(ROOT))).as_posix()
     except ValueError:
         return None
     rel = '' if rel == '.' else rel
@@ -136,7 +164,8 @@ TYPE_EXT = {'php': ('.php',), 'py': ('.py',), 'python': ('.py',), 'js': ('.js', 
 
 def grep_hits(rel, names, filters):
     """{(file, line)} a grep of the names would print under rel (every file, like grep -r), None = cannot tell."""
-    base = ROOT / rel
+    import pathlib
+    base = pathlib.Path(ROOT) / rel
     files = [base] if base.is_file() else [p for p in base.rglob('*') if p.is_file()] if base.is_dir() else None
     if files is None or len(files) > NAME_CFG.get('max_files', 6000):
         return None
@@ -152,6 +181,7 @@ def grep_hits(rel, names, filters):
     hits = set()
     needles = [n.encode() for n in names]
     for p in files:
+        import fnmatch
         if keep and not any(fnmatch.fnmatch(p.name, g.rsplit('/', 1)[-1]) for g in keep):
             continue
         try:
@@ -160,7 +190,7 @@ def grep_hits(rel, names, filters):
             continue
         if not any(n in data for n in needles):
             continue
-        rp = p.relative_to(ROOT).as_posix()
+        rp = p.relative_to(pathlib.Path(ROOT)).as_posix()
         for i, line in enumerate(data.split(b'\n'), 1):
             if any(n in line for n in needles):
                 hits.add((rp, i))
@@ -194,10 +224,11 @@ def name_search(patterns, paths, filters, flags):
     if not hits:
         return ''  # nothing to find, unreadable or too big: grep is as cheap
     where = '.claude/promptclever/skills/where/scripts/where.py'
-    single = (ROOT / rel).is_file()
+    single = os.path.isfile(os.path.join(ROOT, rel))
     args = ['--show', rel, *names] if single else [*names, '--in', rel]
+    import subprocess
     try:
-        out = subprocess.run([sys.executable, str(ROOT / where), *args], cwd=ROOT, capture_output=True,
+        out = subprocess.run([sys.executable, os.path.join(ROOT, where), *args], cwd=ROOT, capture_output=True,
                              timeout=NAME_CFG.get('timeout', 10), env={**os.environ, 'PYTHONIOENCODING': 'utf-8'}
                              ).stdout.decode('utf-8', 'replace')
     except (OSError, subprocess.SubprocessError):
@@ -265,6 +296,9 @@ def split_segments(cmd):
     return out
 
 
+REDIRECT = re.compile(r'^(\d*|&)(?:>>?|<)(&?\S*)$')  # group 2 empty = bare operator (target follows)
+
+
 def is_code_target(paths, filters):
     """True when the search may read code: a code file, or a folder / glob not filtered to non-code files."""
     exts = {s.lstrip('.') for s in CODE_SUFFIXES}
@@ -274,7 +308,7 @@ def is_code_target(paths, filters):
     for p in paths:
         if p.endswith(('/', '\\')):
             return True  # folder
-        suffix = pathlib.PurePath(p).suffix.lower()
+        suffix = os.path.splitext(p)[1].lower()
         if not suffix or suffix in CODE_SUFFIXES:
             return True  # folder / glob without a file type, or a code file
     return False
@@ -297,6 +331,7 @@ def decl_search(name, tool_input, cmd):
         return ''
     for seg, after_pipe in split_segments(cmd):
         try:
+            import shlex
             tokens = shlex.split(seg, posix=True)
         except ValueError:
             tokens = seg.split()
@@ -304,7 +339,13 @@ def decl_search(name, tool_input, cmd):
         if idx is None:
             continue
         tool = tokens[idx].lower()
-        args = tokens[idx + 1:]
+        args, it = [], iter(tokens[idx + 1:])
+        for a in it:  # redirections (`2>/dev/null`, `> out.txt`, `2>&1`) are not search paths
+            m = REDIRECT.match(a)
+            if not m:
+                args.append(a)
+            elif not m.group(2):
+                next(it, None)  # bare operator: its target is the next token
         patterns, paths, filters, rest = [], [], [], []
         if tool in ('select-string', 'sls'):
             it = iter(args)
@@ -386,11 +427,11 @@ def unterminated(cmd):
 
 def main():
     try:
-        hook = json.loads(sys.stdin.buffer.read().decode('utf-8'))  # Windows pipe default = cp1252
+        hook = json.loads((_RAW if _RAW is not None else sys.stdin.buffer.read()).decode('utf-8'))
     except ValueError:
         return
     global CWD
-    CWD = pathlib.Path(hook.get('cwd') or CWD)
+    CWD = str(hook.get('cwd') or CWD)
     name = hook.get('tool_name', '')
     cmd = str((hook.get('tool_input') or {}).get('command', ''))
     reason = decl_search(name, hook.get('tool_input') or {}, cmd) if name in ('Grep', 'Bash', 'PowerShell') else ''

@@ -208,23 +208,56 @@ class Index:
 
     # git ls-files per repo (gitignore respected); a nested repo / submodule is listed by its own git.
     def _git(self, base, rel):
-        try:
-            # stdin=DEVNULL: on Windows, inheriting the stdin pipe that watch_stdin() blocks on hangs CreateProcess
-            out = subprocess.run(['git', '-C', base, 'ls-files', '-co', '--exclude-standard', '-z'],
-                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
+        # Two listings per repo, started at once (each git call ~60-100 ms): -co = tracked + untracked files;
+        # -oi --directory = ignored folders (collapsed), to find a nested repo the parent ignores (e.g.
+        # .claude/promptclever). Nested repos are then listed in parallel threads, results kept in listing order.
+        def start(*args):
+            try:
+                # stdin=DEVNULL: on Windows, inheriting the stdin pipe that watch_stdin() blocks on hangs CreateProcess
+                return subprocess.Popen(['git', '-C', base, 'ls-files', *args, '--exclude-standard', '-z'],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError:
+                return None
+
+        def collect(proc):
+            if proc is None:
+                return None
+            try:
+                out, _ = proc.communicate(timeout=30)
+            except subprocess.SubprocessError:
+                proc.kill()
+                proc.communicate()
+                return None
+            return None if proc.returncode else out.decode('utf-8', 'replace').split('\0')
+
+        co, oi = start('-co'), start('-oi', '--directory')
+        listed, ignored = collect(co), collect(oi)
+        if listed is None:
             return None
-        if out.returncode:
-            return None
-        res = []
-        for p in out.stdout.decode('utf-8', 'replace').split('\0'):
+        res, subs = [], []
+        for p in listed:
             if not p or any(s in SKIP_DIRS for s in p.rstrip('/').split('/')[:-1] + ([p.rstrip('/')] if p.endswith('/') else [])):
                 continue
-            full = os.path.join(base, p)
-            if p.endswith('/') or os.path.isdir(full):
-                res.extend(self._git(full, rel + p.rstrip('/') + '/') or [])
+            if p.endswith('/') or os.path.isdir(os.path.join(base, p)):
+                subs.append(p)
             else:
                 res.append(rel + p)
+        for p in ignored or []:
+            if p.endswith('/') and not any(s in SKIP_DIRS for s in p.rstrip('/').split('/')) \
+                    and os.path.exists(os.path.join(base, p, '.git')):
+                subs.append(p)
+        out = [None] * len(subs)
+
+        def sub(i, p):
+            out[i] = self._git(os.path.join(base, p), rel + p.rstrip('/') + '/')
+
+        threads = [threading.Thread(target=sub, args=(i, p), daemon=True) for i, p in enumerate(subs)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        for r in out:
+            res.extend(r or [])
         return res
 
     def _walk(self):

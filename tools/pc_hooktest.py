@@ -164,8 +164,8 @@ def main():
     if not transcript and '--save' not in sys.argv and FROZEN.is_file():
         transcript = str(FROZEN)  # the baseline's own copy: a live transcript grows → call-budget text would differ
     if not transcript:
-        tdir = Path.home() / '.claude' / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', str(ROOT))
-        files = sorted(tdir.glob('*.jsonl'), key=lambda p: p.stat().st_mtime) if tdir.is_dir() else []
+        import pc_claude  # same folder
+        files = pc_claude.transcripts(pc_claude.projects_dir(ROOT), newest_first=False)
         transcript = str(files[-1]) if files else ''
     if '--save' in sys.argv and transcript:
         FROZEN.write_bytes(Path(transcript).read_bytes())

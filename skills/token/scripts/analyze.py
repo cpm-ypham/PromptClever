@@ -41,8 +41,8 @@ HIST = ROOT / '.tmp' / 'usage_cost.json'
 
 
 def project_dir():
-    name = ''.join(ch if ch.isalnum() else '-' for ch in str(ROOT))
-    return Path.home() / '.claude' / 'projects' / name
+    import pc_claude  # Claude Code file layout lives only there (tools/ on sys.path)
+    return pc_claude.projects_dir(ROOT)
 
 
 def ctx(c):
