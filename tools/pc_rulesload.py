@@ -17,7 +17,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 RULES = ROOT / '.claude' / 'rules'
 FM_RE = re.compile(r'\A---\n(.*?)\n---\n', re.S)
 TOUCH = {'Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'}

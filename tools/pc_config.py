@@ -1,7 +1,8 @@
 """Shared helpers of the PromptClever core: project root, project config, git repos. Import only (no CLI).
 
   import pc_config            (sys.path: .claude/promptclever/tools)
-  pc_config.ROOT              project root = parent of the first `.claude` folder above this file
+  pc_config.ROOT              project root = env CLAUDE_PROJECT_DIR, else parent of the first `.claude` folder above
+                              this file, else the working folder (one definition for every hook / tool)
   pc_config.CORE              .claude/promptclever
   pc_config.get('a.b', dflt)  value of .claude/promptclever.json (dotted key), dflt when absent / unreadable
   pc_config.repos([globs])    git repos the project spans: ROOT, CORE, then every match of the globs (default: config
@@ -18,6 +19,9 @@ CORE_S = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
 def _root():
+    env = os.environ.get('CLAUDE_PROJECT_DIR')  # set by Claude Code for hooks: wins over the folder walk
+    if env and os.path.isdir(env):
+        return os.path.realpath(env)
     d = os.path.dirname(CORE_S)
     while True:
         if os.path.basename(d) == '.claude':

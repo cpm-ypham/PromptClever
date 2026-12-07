@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc_costbench import (call_cost, default_dir, is_prompt, prompt_text, read_rows)  # noqa: E402
+import pc_words  # noqa: E402
 
 DIAG_MAX = 3
 BIG_CHARS = 10_000
@@ -47,11 +48,8 @@ SHELLS = {'Bash', 'PowerShell'}
 WRITE_CMD = re.compile(r'(^|[^-])>(?!&)|\b(rm|mv|cp|mkdir|touch|tee)\s|sed\s+-i|--write\b|git\s+(commit|add|push|reset|checkout)'
                        r'|Set-Content|Out-File|Remove-Item|New-Item|Copy-Item|Move-Item')
 IDENT = re.compile(r'\b[A-Za-z]\w*(?:_\w+|[a-z][A-Z]\w*)\b')  # snake_case, camelCase, CONST_NAME
-FIX_WORDS = re.compile(r'thay bằng|đổi (?:thành|lại|sang)|sửa lại|làm lại|bỏ (?:cái|dòng|phần|đi)|đừng|ngược lại'
-                       r'|vẫn (?:còn|chưa|lỗi|bị|sai)|chưa đúng|chưa đủ|thiếu'
-                       r'|\b(?:replace (?:it )?with|change (?:it )?to|redo|revert|still (?:broken|wrong|fails?))\b', re.I)
-STRONG_FIX = re.compile(r'sai rồi|không phải vậy|không phải thế|nhầm rồi|làm sai|hiểu sai|lần sau'
-                        r"|\bthat's wrong\b|\bnot what I\b|\bnext time\b|\bwrong again\b", re.I)
+FIX_WORDS = pc_words.regex('fix')  # per language: tools/pc_words.py, config `words`
+STRONG_FIX = pc_words.regex('strong_fix')
 _PREFIX = r'^\s*(?:cd\s+(?:"[^"]+"|\S+)\s*(?:&&|;)\s*)?(?:\w+=\S+\s+)*'
 CHECK_CMD = re.compile(r'(?:php\S*|\$\w*PHP)\s+-l\b|twig_lint|verify|smoke|git\s+(?:diff|status)')
 SEARCH_CMD = re.compile(_PREFIX + r'(?:grep|rg|find|ls|wc|Select-String|\S*python\S*\s+\S*where\.py)')

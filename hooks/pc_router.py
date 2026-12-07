@@ -16,13 +16,13 @@ import re
 import sys
 import time
 
-ROOT = next((p.parent for p in pathlib.Path(__file__).resolve().parents if p.name == '.claude'), pathlib.Path.cwd())
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 TRIGGERS = ROOT / '.claude/skills/triggers.json'
 STATE_DIR = ROOT / '.tmp/skill-router'
 LOG = ROOT / '.tmp/skill-router.log'
-VERIFY = ROOT / '.claude/promptclever/skills/verify/scripts/verify.py'
-sys.path.insert(0, str(ROOT / '.claude/promptclever/tools'))
-import pc_config  # noqa: E402
+VERIFY = pc_config.CORE / 'skills/verify/scripts/verify.py'
 MAX_BLOCKS = 2
 UNRESOLVED = ROOT / '.tmp/verify_unresolved.json'  # session → errors left after MAX_BLOCKS (read by pc_handoff.py)
 
@@ -222,8 +222,18 @@ def on_stop(payload, triggers, state):
                                 'files': missed}, ensure_ascii=False) + '\n')
         state['logged'] = True
         metric('miss', '', prompts=state['prompts'][-2:], files=missed[:10])
-    r = subprocess.run([sys.executable, str(VERIFY), '--touched', *touched], cwd=ROOT, capture_output=True,
-                       text=True, encoding='utf-8', errors='replace', timeout=170, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    sid = payload.get('session_id') or 'default'
+    try:
+        r = subprocess.run([sys.executable, str(VERIFY), '--touched', *touched], cwd=ROOT, capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=170, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    except subprocess.TimeoutExpired:
+        # never block on a verify that cannot finish (each retry would cost another 170 s): give back control, keep the
+        # files in the handoff so the next session runs it by hand; state is still saved by main()
+        state['touched'], state['blocks'] = [], 0
+        metric('timeout', 'verify', files=len(touched))
+        unresolved(sid, {'at': datetime.datetime.now().isoformat(timespec='seconds'), 'files': [rel(f) for f in touched][:20],
+                         'errors': ['verify timed out after 170 s: run /verify by hand on these files']})
+        return
     out = r.stdout
     if r.returncode == 0:
         after = getattr(plugin(), 'after_verify', None)  # project checks once verify passed (e.g. /smoke)
@@ -232,7 +242,6 @@ def on_stop(payload, triggers, state):
             out += text
             if failed:
                 r = subprocess.CompletedProcess(r.args, 1, out, '')
-    sid = payload.get('session_id') or 'default'
     if r.returncode == 0:
         docs = [l for l in out.splitlines() if l.startswith('W docs-sync')]
         if docs and not state.get('docs_asked'):  # once per batch: then the model's call (updated / not needed)

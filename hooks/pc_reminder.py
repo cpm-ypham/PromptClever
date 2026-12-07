@@ -16,7 +16,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 SRC = ROOT / '.claude' / 'reminders.json'
 STATE = ROOT / '.tmp' / 'reminder.json'
 MAX_PER_PROMPT = 2  # a day with many due entries spreads them over prompts instead of one heavy turn

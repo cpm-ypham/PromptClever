@@ -31,9 +31,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 from pc_costbench import is_prompt  # noqa: E402
 
 TAIL_BYTES = 3_000_000

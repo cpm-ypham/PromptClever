@@ -20,7 +20,9 @@ import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8')
-ROOT = next((p.parent for p in pathlib.Path(__file__).resolve().parents if p.name == '.claude'), pathlib.Path.cwd())
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 CORE = pathlib.Path(__file__).resolve().parents[1]
 SRC = CORE / 'skills'
 DST = ROOT / '.claude' / 'skills'

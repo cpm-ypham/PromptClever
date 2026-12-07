@@ -26,8 +26,9 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))  # PromptClever tools (pc_costbench, pc_waste)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))  # PromptClever tools (pc_config, pc_costbench, pc_waste)
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 from pc_costbench import is_prompt  # noqa: E402
 from pc_waste import EDITS, SHELLS, edit_runs, edit_then_run, is_read_only, read_targets, step_cost, steps_of  # noqa: E402
 

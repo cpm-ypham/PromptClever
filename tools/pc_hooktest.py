@@ -26,7 +26,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # Vietnamese test pr
 
 import pc_config  # same folder
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
+ROOT = pc_config.ROOT
 DEFAULT_CASES = [{'name': 'Read README', 'tool': 'Read', 'file': 'README*'},
                  {'name': 'Grep one name', 'tool': 'Grep', 'input': {'pattern': 'import', 'path': '.'}},
                  {'name': 'Bash grep', 'tool': 'Bash', 'input': {'command': 'grep -rn "TODO" . | head'}}]
@@ -151,7 +151,7 @@ def list_hooks():
         print(event)
         for g in groups:
             for h in g.get('hooks', []):
-                cmd = re.sub(r'^python -S "\$CLAUDE_PROJECT_DIR/\.claude/|"', '', h.get('command', ''))
+                cmd = re.sub(r'^python3? -S "\$CLAUDE_PROJECT_DIR/\.claude/|"', '', h.get('command', ''))
                 print(f"  {g.get('matcher', '*'):48} {cmd}" + (f"  ({h['timeout']} s)" if 'timeout' in h else ''))
     return 0
 

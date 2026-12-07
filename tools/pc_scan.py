@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 """Scan a tree once into SQLite; report by folder / file type later without rescanning.
 
-  python scan.py scan   [--root DIR] [--exclude a,b] [--db FILE]   quick scan (seconds), replaces the DB
-  python scan.py report [prefix] [--top N]                          totals + file types of a folder ('' = all)
-  python scan.py dirs   [prefix] [--depth N]                        per sub-folder totals
-  python scan.py sql    "SELECT ..."                                free query (tables: meta, dirs, stats)
-  python scan.py recon  <module dir> [--force] [--full]             step-1 recon of one module, built once, cached
+  python pc_scan.py scan   [--root DIR] [--exclude a,b] [--db FILE]   quick scan (seconds), replaces the DB
+  python pc_scan.py report [prefix] [--top N]                          totals + file types of a folder ('' = all)
+  python pc_scan.py dirs   [prefix] [--depth N]                        per sub-folder totals
+  python pc_scan.py sql    "SELECT ..."                                free query (tables: meta, dirs, stats)
+  python pc_scan.py recon  <module dir> [--force] [--full]             step-1 recon of one module, built once, cached
                                                                     in .tmp/recon/<module>.md (<=200 lines printed):
                                                                     tree 3 levels + LOC, composer/package, config KEYS
                                                                     (no values), routes, DB tables + main columns,
@@ -85,7 +85,7 @@ def scan(root, exclude, db):
 
 def connect(db):
     if not os.path.exists(db):
-        sys.exit("No DB at %s; run: python scan.py scan" % db)
+        sys.exit("No DB at %s; run: python pc_scan.py scan" % db)
     return sqlite3.connect(db)
 
 

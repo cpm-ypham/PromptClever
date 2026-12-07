@@ -23,7 +23,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 OUT = ROOT / '.tmp' / 'handoff.md'
 MAX_AGE = 12 * 3600          # --inject ignores an older handoff (another task)
 AUTO_FLAG = ROOT / '.tmp' / 'auto_clear.flag'  # written by pc_tokens.py when it opens a new tab (auto /clear)
@@ -40,13 +42,11 @@ HANDOFF_HEAD = '# Handoff (auto, .claude/promptclever/tools/pc_handoff.py)'
 DIRECTIVES_HEAD = '## Session directives'
 DIRECTIVE_MAX = 10           # newest kept (older ones: the transcript / memory)
 DIRECTIVE_CHARS = 300
-# a prompt that sets a rule or corrects Claude (Vietnamese + English); plain "luôn" ("làm luôn" = right away) excluded
-DIRECTIVE_RE = re.compile(r'(?<!\w)(nhớ|luôn luôn|luôn (?:dùng|phải|là|giữ)|đừng|không được|không phải|sai rồi|lỗi logic'
-                          r'|lần sau|thống nhất|từ (?:giờ|nay)|mặc định|bao giờ|remember|always|never|from now on)(?!\w)',
-                          re.I)
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc_costbench import read_rows, is_prompt, prompt_text  # noqa: E402
+import pc_words  # noqa: E402
+
+# a prompt that sets a rule or corrects Claude; words per language: tools/pc_words.py, config `words`
+DIRECTIVE_RE = pc_words.regex('directive')
 
 
 def last_answer(rows):

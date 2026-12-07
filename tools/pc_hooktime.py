@@ -24,9 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pc_claude  # noqa: E402
+import pc_config  # noqa: E402
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-ROOT = Path(os.environ.get('CLAUDE_PROJECT_DIR') or Path(__file__).resolve().parents[3])
+ROOT = pc_config.ROOT
 SCRIPT = re.compile(r'([\w.-]+\.(?:py|js|php|sh|ps1))"?((?:\s+[\w-]+)*)')
 
 

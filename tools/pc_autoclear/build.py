@@ -48,5 +48,6 @@ with zipfile.ZipFile(OUT, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(HERE / name, 'extension/' + name)
 print(OUT)
 if '--no-install' not in sys.argv:
-    r = subprocess.run(['code', '--install-extension', str(OUT), '--force'], capture_output=True, text=True, shell=True)
+    r = subprocess.run(['code', '--install-extension', str(OUT), '--force'], capture_output=True, text=True,
+                       shell=sys.platform == 'win32')  # code.cmd needs a shell on Windows; on POSIX a list + shell drops the args
     print((r.stdout + r.stderr).strip())

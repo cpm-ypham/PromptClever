@@ -17,9 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pc_config  # noqa: E402
+ROOT = pc_config.ROOT
 
 MEMORY = pc_config.memory_dir()
 MODULE_GLOBS = pc_config.get('memcheck.module_globs', [])  # folders a project path may also live under (e.g. app/*)
