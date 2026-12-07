@@ -1,7 +1,15 @@
 'use strict';
 // Install / update the extension (copy, no vsce) into the extensions folder of every editor (VS Code, Antigravity,
 // Cursor …) that has Claude Code installed; none -> ~/.vscode/extensions. Then: Developer: Reload Window.
-// node install.js [--uninstall]
+// node install.js --accept-risks | --uninstall
+if (!process.argv.includes('--accept-risks') && !process.argv.includes('--uninstall')) {
+    console.error([
+        "pc_prompt is experimental. It patches Claude Code's extension files (panel script + webview CSP:",
+        "  may break on a Claude Code update, may conflict with Anthropic's terms, opens Google + 127.0.0.1 to the webview)",
+        'and sends the text you translate to unofficial Google Translate endpoints (it leaves your machine).',
+        'Read tools/pc_prompt/README.md, then run: node install.js --accept-risks   (undo: node install.js --uninstall)'].join('\n'));
+    process.exit(1);
+}
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

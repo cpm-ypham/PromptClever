@@ -22,6 +22,22 @@ Optional: [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg` on PATH) makes 
 (~0.1–0.2 s per query on a ~1,700-file project); without it the same scan runs in Python, same output.
 Install: Windows `winget install BurntSushi.ripgrep.MSVC` · macOS `brew install ripgrep` · Debian / Ubuntu `apt install ripgrep`.
 
+## Privacy and risks (read before installing)
+
+- **`tools/pc_prompt/` is experimental and not installed by default.** It patches Claude Code's own extension files
+  (`webview/index.js`, and the webview CSP in `extension.js`) to add a translate box. This is not a supported extension
+  point: a Claude Code update can break it, it may conflict with Anthropic's terms, and it widens what the webview
+  (which holds your logged-in session) may connect to (Google Translate, `127.0.0.1`). `install.js` refuses to run
+  without `--accept-risks`; `install.js --uninstall` restores the original files.
+- **Prompt text and replies sent through `pc_prompt` go to Google** (unofficial endpoints `clients5.google.com`
+  `dict-chrome-ex` and `translate.googleapis.com` `gtx`, no account, no contract). Code, table names and anything else you
+  type leave your machine. Do not use it on code you may not share with a third party.
+- **Usage API (off by default).** With `tokens.usage_api: true`, `hooks/pc_tokens.py` reads the login token of
+  `~/.claude/.credentials.json` (in memory only, never printed or stored) to call `/api/oauth/usage`, an undocumented
+  endpoint that may change at any time. Off: the status line uses only what Claude Code passes to it.
+- Everything else reads local files only (transcripts of `~/.claude/projects/` through `tools/pc_claude.py`, the project)
+  and writes only under the project (`.claude/`, `.tmp/`). No network call.
+
 ## Installation and usage (English)
 
 ### Requirements
@@ -85,6 +101,19 @@ Remove the PromptClever hooks from `.claude/settings.json` (commands containing 
 skill copies in `.claude/skills/`.
 
 ## Cài đặt và sử dụng (Tiếng Việt)
+
+### Quyền riêng tư và rủi ro (đọc trước khi cài)
+
+- **`tools/pc_prompt/` là thử nghiệm, không cài mặc định.** Nó sửa file của extension Claude Code (`webview/index.js`,
+  CSP webview trong `extension.js`) để thêm ô dịch. Đây không phải điểm mở rộng được hỗ trợ: Claude Code cập nhật có thể
+  làm hỏng nó, có thể trái điều khoản của Anthropic, và nó mở rộng nơi webview (đang giữ phiên đăng nhập) được kết nối tới
+  (Google Translate, `127.0.0.1`). `install.js` chỉ chạy khi có `--accept-risks`; `install.js --uninstall` trả file gốc.
+- **Prompt và câu trả lời đi qua `pc_prompt` được gửi tới Google** (endpoint không chính thức, không tài khoản, không
+  hợp đồng). Code, tên bảng và mọi thứ bạn gõ rời khỏi máy. Không dùng với code không được chia sẻ cho bên thứ ba.
+- **Usage API (mặc định tắt).** Với `tokens.usage_api: true`, `hooks/pc_tokens.py` đọc token đăng nhập trong
+  `~/.claude/.credentials.json` (chỉ trong bộ nhớ, không in, không lưu) để gọi `/api/oauth/usage`, một endpoint không
+  công khai, có thể đổi bất cứ lúc nào.
+- Phần còn lại chỉ đọc file trên máy và chỉ ghi trong dự án (`.claude/`, `.tmp/`). Không gọi mạng.
 
 ### Yêu cầu
 

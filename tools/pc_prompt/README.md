@@ -3,10 +3,17 @@
 VS Code extension (also Antigravity, Cursor, Windsurf and other VS Code forks): translate a Vietnamese prompt to English before sending it to Claude Code.
 Script + Google Translate only (free endpoint, no key, no AI tokens). No dependencies, no build step.
 
+> **Experimental, not installed by default — read before installing.** This extension patches Claude Code's own
+> extension files (panel script + webview CSP): not a supported extension point, may break on any Claude Code update,
+> may conflict with Anthropic's terms, and lets the logged-in webview connect to Google and `127.0.0.1`.
+> **Everything you type in the box (and replies you translate) is sent to unofficial Google Translate endpoints** —
+> do not use it on code you may not share with a third party. `install.js` needs `--accept-risks`;
+> `install.js --uninstall` restores Claude Code's files.
+
 ## Install / update
 
 ```
-node .claude/promptclever/tools/pc_prompt/install.js      # copy into every editor with Claude Code + patch Claude Code's panel, then "Developer: Reload Window" (once per editor)
+node .claude/promptclever/tools/pc_prompt/install.js --accept-risks      # copy into every editor with Claude Code + patch Claude Code's panel, then "Developer: Reload Window" (once per editor)
 node .claude/promptclever/tools/pc_prompt/install.js --uninstall
 ```
 

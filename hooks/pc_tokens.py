@@ -40,6 +40,9 @@ AUTO_HOLD = RATE_FILE.parent / 'auto_clear_hold.json'  # .tmp/auto_clear_hold.js
 STUCK_MIN = 60  # background task running this long → "check it or TaskStop" in the ⏸ message
 # closing line of a finished task's reply (the project's reply convention): only then auto /clear; '' = not checked
 DONE_MARK = pc_config.get('tokens.done_mark') or ''
+# tokens.usage_api: true = also ask the private /api/oauth/usage (login token of the credentials file, never printed /
+# stored) for used % + reset times when the status line payload lacks them; default off (an undocumented endpoint)
+USAGE_API = pc_config.get('tokens.usage_api') is True
 USAGE_EVERY_S = 900        # refresh used % from /api/oauth/usage at most every 15 min
 RETRY_S = 600              # after a failed / empty usage answer, ask again no sooner than this
 HIST_FILE = RATE_FILE.parent / 'usage_cost.json'  # [kind, window end, t, used %, API $ of this machine at t] per usage read
@@ -186,6 +189,8 @@ def fetch_window_end(now):
     of ~/.claude/.credentials.json (never printed / stored) → end + used % of the 5 h and the weekly window.
     Called when the saved time_end is missing / passed or the last call is older than USAGE_EVERY_S;
     a failed / empty answer keeps the saved values and waits RETRY_S."""
+    if not USAGE_API:
+        return
     try:
         saved = json.loads(RATE_FILE.read_text(encoding='utf-8'))
     except (OSError, ValueError):
