@@ -24,6 +24,20 @@
 .pt-box{margin:8px 8px 0;position:relative;z-index:1;} /* above Claude's absolute inputContainerBackground_ layer */
 .pt-box .pt-field{position:relative;}
 .pt-box .pt-drag{height:10px;margin:-4px 0 2px;cursor:move;display:flex;align-items:center;justify-content:center;touch-action:none;}
+.pt-box .pt-rsz{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;touch-action:none;z-index:2;border-radius:3px;}
+.pt-box .pt-rsz.l{left:-8px;} .pt-box .pt-rsz.r{right:-8px;}
+.pt-box .pt-rsz:hover{background:var(--vscode-focusBorder);opacity:.5;}
+.pt-usage{display:grid;grid-template-columns:1fr 1fr;column-gap:10%;margin:10px 8px 8px;padding:0 8px;user-select:none;position:relative;z-index:1;} /* last child of Claude's input frame: below its toolbar row */
+.pt-usage:empty{display:none;}
+.pt-u{min-width:0;}
+.pt-u-t{display:flex;gap:8px;font-size:13px;white-space:nowrap;}
+.pt-u-t span:first-child{overflow:hidden;text-overflow:ellipsis;}
+.pt-u-t span:last-child{margin-left:auto;}
+.pt-u-bar{height:6px;margin:6px 0 5px;border-radius:3px;background:rgba(127,127,127,.25);overflow:hidden;}
+.pt-u-bar > i{display:block;height:100%;border-radius:3px;background:rgba(200,200,200,.75);}
+.pt-u-r{font-size:11.5px;opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.pt-u.warn .pt-u-bar > i{background:#f0ad4e;}
+.pt-u.crit .pt-u-bar > i{background:var(--vscode-errorForeground,#d9534f);}
 .pt-box .pt-drag::before{content:"";width:36px;height:3px;border-radius:2px;background:rgba(127,127,127,.5);}
 .pt-box .pt-drag:hover::before{background:var(--vscode-focusBorder);}
 .pt-box .pt-opt{display:flex;gap:10px;align-items:center;margin:0 0 3px;font-size:11px;opacity:.8;user-select:none;}
@@ -139,6 +153,8 @@
     // const ctxLabel = mkLabel(LABELS.ctx, 'pt-next', ctxTa);
     // box.append(opt, field, ctxLabel, ctxWrap, mkLabel(LABELS.final, 'pt-final'));
     box.append(opt, field, mkLabel(LABELS.final, 'pt-final'));
+    const usageRow = document.createElement('div'); // 5 h | weekly usage: appended below Claude's toolbar row by placeUsage() once loaded
+    usageRow.className = 'pt-usage';
     ta.placeholder = translateOn ? PLACEHOLDER.on : PLACEHOLDER.off;
 
     // Prompt filter of the Off mode: the box text -> the prompt text. Identity for now.
@@ -534,6 +550,12 @@
     // ctxTa.addEventListener('blur', () => ctxWrap.style.setProperty('border-color', 'rgba(127,127,127,.5)', 'important'));
 
     // React re-renders the input area (new session, view switch): keep the box mounted right above it.
+    // Usage row = last child of Claude's input frame, below its toolbar row (+ / clock / model / Auto / send);
+    // a re-render may drop or reorder it, so mount() calls this again. Placed only once data is loaded.
+    function placeUsage() {
+        const f = usageKey && box.closest(FRAME);
+        if (f && f.lastElementChild !== usageRow) f.append(usageRow);
+    }
     function mount() {
         const p = findPrompt();
         if (!p) return;
@@ -541,6 +563,7 @@
         if (c.previousSibling !== box && c.parentElement) c.parentElement.insertBefore(box, c);
         const f = box.closest(FRAME);
         if (f) place(f);
+        placeUsage();
         // "Final prompt" = Claude's own input: same border as the context box (focus colour while focused inside).
         if (!c.dataset.ptBorder) {
             c.dataset.ptBorder = '1';
@@ -582,11 +605,14 @@
         e.preventDefault();
         const fr = f.getBoundingClientRect();
         const dx = e.clientX - fr.left, dy = e.clientY - fr.top;
-        const move = (ev) => {
+        track((ev) => {
             const cur = box.closest(FRAME) || f; // re-render: the frame element may be new
             pos = { x: ev.clientX - dx, y: ev.clientY - dy, w: Math.min(fr.width, document.documentElement.clientWidth) };
             place(cur);
-        };
+        });
+    });
+    // Pointer moves on window until release, then the position is saved.
+    function track(move) {
         const up = () => {
             window.removeEventListener('pointermove', move, true);
             window.removeEventListener('pointerup', up, true);
@@ -596,7 +622,30 @@
         window.addEventListener('pointermove', move, true);
         window.addEventListener('pointerup', up, true);
         window.addEventListener('pointercancel', up, true);
-    });
+    }
+    // Resize: left / right edge handles of the box change the frame width (min MIN_W px, inside the panel); like a drag
+    // the frame becomes position:fixed (pos, saved in 'pt-pos2'); double-click the grip = Claude's default place + width.
+    const MIN_W = 320;
+    for (const side of ['l', 'r']) {
+        const h = document.createElement('div');
+        h.className = 'pt-rsz ' + side;
+        h.title = 'Kéo để đổi chiều ngang · nhấp đúp thanh kéo trên: về mặc định';
+        box.append(h);
+        h.addEventListener('pointerdown', (e) => {
+            const f = box.closest(FRAME);
+            if (!f || e.button !== 0) return;
+            e.preventDefault();
+            const fr = f.getBoundingClientRect(), x0 = e.clientX;
+            track((ev) => {
+                const vw = document.documentElement.clientWidth, d = ev.clientX - x0;
+                let x = fr.left, w;
+                if (side === 'r') w = Math.max(MIN_W, Math.min(fr.width + d, vw - fr.left));
+                else { w = Math.max(MIN_W, Math.min(fr.width - d, fr.right)); x = fr.right - w; }
+                pos = { x, y: fr.top, w };
+                place(box.closest(FRAME) || f);
+            });
+        });
+    }
     drag.addEventListener('dblclick', () => {
         pos = null;
         store('pt-pos2', '');
@@ -604,6 +653,81 @@
         if (f) place(f);
     });
     window.addEventListener('resize', () => { const f = box.closest(FRAME); if (f) place(f); });
+
+    // ---- Usage row (below Claude's toolbar row, see placeUsage): "Usage 5h" | "Usage weekly" used % + bar + reset time, from suggest_server.py
+    // GET /usage (opt-in tokens.usage_api, cached there). Empty (hidden) when off or no server; a failed request keeps
+    // the last values. Refreshed every USAGE_MS while the panel is visible and when it becomes visible again.
+    const USAGE_MS = 60000; // local request only: the server calls Anthropic at most every USAGE_TTL (120 s)
+    // "Resets at 3:30 AM" within 24 h, else "Resets Fri, Dec 11 at 7:00 AM" (same wording as Claude's usage panel).
+    const fmtReset = (iso) => {
+        const d = new Date(iso);
+        if (!iso || isNaN(d)) return '';
+        const hm = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        return 'Resets ' + (d - Date.now() < 864e5 ? ''
+            : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' ') + 'at ' + hm;
+    };
+    // One column: name + % (right) / bar / reset line.
+    const uCell = (name, w) => {
+        const pct = w && typeof w.pct === 'number' ? Math.round(w.pct) : null;
+        const c = document.createElement('div');
+        c.className = 'pt-u' + (pct === null ? '' : pct >= 90 ? ' crit' : pct >= 70 ? ' warn' : '');
+        const t = document.createElement('div');
+        t.className = 'pt-u-t';
+        const n = document.createElement('span');
+        n.textContent = name;
+        const v = document.createElement('span');
+        v.textContent = pct === null ? '—' : pct + '%';
+        t.append(n, v);
+        const bar = document.createElement('div');
+        bar.className = 'pt-u-bar';
+        const i = document.createElement('i');
+        i.style.width = Math.min(100, pct || 0) + '%';
+        bar.append(i);
+        const r = document.createElement('div');
+        r.className = 'pt-u-r';
+        r.textContent = w ? fmtReset(w.resets_at) : '';
+        c.append(t, bar, r);
+        return c;
+    };
+    // The row is placed (placeUsage) only after an answer with data (never empty / "—" cells while loading) and
+    // rebuilt only when that data changed. No data yet (server starting, Anthropic call failed / running) = keep what
+    // is shown, ask again after RETRY_MS (doubling up to USAGE_MS); off (tokens.usage_api false) = row removed, no
+    // polling, checked again only when the panel becomes visible. One request at a time.
+    // First call USAGE_DELAY ms after the panel loads (VS Code start: extension host + suggest server still busy);
+    // a hidden panel is not asked but re-checked every RETRY_MS (visibilitychange is not reliable in a webview).
+    const RETRY_MS = 5000, USAGE_DELAY = 5000;
+    let usageKey = '', usageTimer = 0, usageBusy = false, usageWait = RETRY_MS, usageStarted = false;
+    const nextUsage = (ms) => { clearTimeout(usageTimer); usageTimer = ms ? setTimeout(loadUsage, ms) : 0; };
+    function loadUsage() {
+        usageStarted = true;
+        if (!SG_PORT || usageBusy) return;
+        if (document.hidden) return nextUsage(RETRY_MS);
+        usageBusy = true;
+        sgFetch('/usage').then((r) => {
+            if (!r.ok) throw new Error('HTTP ' + r.status); // e.g. an older server without /usage: retry, not "off"
+            return r.json();
+        }).then((d) => {
+            if (d.enabled === false) { usageRow.remove(); usageKey = ''; return nextUsage(0); }
+            const ws = d.windows || {};
+            if (!ws.five_hour && !ws.seven_day) throw new Error('no data');
+            const key = JSON.stringify(ws);
+            if (key !== usageKey) {
+                usageKey = key;
+                usageRow.replaceChildren(uCell('Session (5hr)', ws.five_hour), uCell('Weekly (7 day)', ws.seven_day));
+            }
+            placeUsage();
+            usageWait = RETRY_MS;
+            nextUsage(USAGE_MS);
+        }).catch((e) => {
+            box.dataset.ptUsage = 'error: ' + e.message; // visible in the webview DevTools (Elements: .pt-box)
+            console.warn('[pt-usage]', e.message, '- retry in', usageWait / 1000, 's');
+            nextUsage(usageWait);
+            usageWait = Math.min(usageWait * 2, USAGE_MS);
+        })
+            .finally(() => { usageBusy = false; });
+    }
+    nextUsage(USAGE_DELAY);
+    document.addEventListener('visibilitychange', () => { if (usageStarted && !document.hidden && !usageTimer) loadUsage(); });
 
     // ---- Replies: English answer -> Vietnamese block appended below each markdown text block ----
     // A text block = span[class*=root_] (Claude's markdown root) inside [data-assistant-message]. It is translated once its

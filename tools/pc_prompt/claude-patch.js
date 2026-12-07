@@ -99,8 +99,18 @@ function write(file, before, after) {
     if (before === after) return false;
     const bak = file + '.pt-orig';
     if (!fs.existsSync(bak)) fs.writeFileSync(bak, before); // first touch: keep Anthropic's original
-    fs.writeFileSync(file, after);
+    // Atomic: another editor window patching at the same time never reads a half-written (empty) file.
+    const tmp = `${file}.pt-tmp-${process.pid}`;
+    fs.writeFileSync(tmp, after);
+    fs.renameSync(tmp, file);
     return true;
+}
+
+// Unpatched content of file; empty / patch-only content (lost original) -> the .pt-orig backup.
+function base(file, s) {
+    const b = strip(s);
+    const bak = file + '.pt-orig';
+    return b.trim() || !fs.existsSync(bak) ? b : fs.readFileSync(bak, 'utf8');
 }
 
 // -> [{ dir, changed, error }]
@@ -113,7 +123,7 @@ function patchAll({ undo = false, check = false, src } = {}) {
             const ext = path.join(dir, 'extension.js');
             const w0 = fs.readFileSync(web, 'utf8');
             const e0 = fs.readFileSync(ext, 'utf8');
-            const w1 = undo ? strip(w0) : strip(w0) + blk;
+            const w1 = base(web, w0) + blk;
             let e1 = e0;
             for (const [re, to] of PT_RM) e1 = e1.replace(re, to);
             for (const add of CSP_OLD) e1 = e1.split(CSP_ANCHOR.replace('${', add + '${')).join(CSP_ANCHOR);

@@ -4,6 +4,9 @@ Numbers behind each decision: `MEASUREMENTS.md`.
 
 ## 2026-12-07
 
+- **README less dense**: English only, tables instead of long bullets ("What it does", privacy summary,
+  troubleshooting), philosophy section (self-improving loop); Vietnamese → `README.vi.md`, full privacy text →
+  `PRIVACY.md`, layout / naming / release status → `CONTRIBUTING.md`.
 - **Standard plugin install**: `.claude-plugin/marketplace.json` (`/plugin marketplace add cpm-ypham/promptclever`,
   `/plugin install promptclever@promptclever`), `plugin.json` with author / homepage / repository / license / keywords,
   command `/promptclever:setup [dry|check|rollback]` (`commands/setup.md`, runs `tools/pc_setup.py`); the session-start

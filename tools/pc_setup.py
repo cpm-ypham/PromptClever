@@ -84,10 +84,12 @@ HOOKS = [
     ('SessionStart', None, 'tools/pc_skills.py --sync', 10),
     ('SessionStart', 'clear|compact', 'tools/pc_handoff.py --inject', 15),
     ('SessionStart', 'startup', 'tools/pc_handoff.py --inject-auto', 15),
+    ('SessionStart', None, 'tools/pc_prompt_patch.py', 30),  # every source: a resumed / cleared session needs them too
+    ('SessionStart', None, 'tools/pc_suggest_start.py', 10),
 ]
 # Run in the background (Claude Code `"async": true`, no wait): hooks whose only effect is a file, no output to wait for.
 # Stop handoff: written ~0.1 s after the turn, read only after a later /clear. Not PreCompact: compaction reads it at once.
-ASYNC = {('Stop', 'tools/pc_handoff.py')}
+ASYNC = {('Stop', 'tools/pc_handoff.py'), ('SessionStart', 'tools/pc_suggest_start.py')}
 COPY_SKIP = shutil.ignore_patterns('.git', '__pycache__', 'node_modules', '*.vsix', '*.xlsx', '~$*')
 KEY_RX = re.compile(r'(\.claude/hooks/promptclever-(?!run\.py)[\w-]+\.py|(?:hooks|tools)/pc_\w+\.py(?:[ \t]+--?[\w-]+|[ \t]+\w+)*)')
 

@@ -25,6 +25,10 @@ for `extension.js` / `claude-patch.js` / `package.json` changes. The patch also 
 `webview/index.js` (older Claude Code: its `<script src>`; 2.1.3xx+: the `asWebviewUri` of `getHtmlForWebview`, shared by the
 `modulepreload` link and the script added on load): every newly opened Claude panel (new tab, new window, Reload Window) loads
 the latest patch, never a cached one; a panel already open keeps its code. Neither anchor found → `claude-patch.js` prints `WARN`.
+**Without the extension** (the panel only: VI box, usage row, Suggest, reply translation; the `Ctrl+Alt+T` commands need the extension):
+two PromptClever SessionStart hooks do its work — `tools/pc_prompt_patch.py` runs `claude-patch.js` at each session start (patched →
+one line asking for "Developer: Reload Window"; the panel already open keeps its code) and `tools/pc_suggest_start.py` starts the
+suggest server. Uninstall the extension from the Extensions view (that does not remove the patch); remove the patch: `node claude-patch.js --undo`.
 `__PT_BUILD__` in `inject.js` is replaced by its file time (HH:MM:SS) when patched: print it in the panel to see which build runs.
 
 ## VI box inside the Claude Code panel (main use)
@@ -35,8 +39,12 @@ translated before are sent (per-line cache), a new keystroke aborts the running 
 `compositionend` (300 ms fallback) before that check; input within 600 ms after a send is ignored (no second send). `Shift+Enter` = new line, `Esc` = clear the VI box.
 `Ctrl+Z` in the prompt undoes a replacement. @-mention chips in the prompt are replaced too.
 
-**Layout** (above Claude's input, `z-index` over its background layer): "Prompt" label + Dịch / Suggest switches (right) /
-VI box (grows to 150px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused). Line breaks
+**Layout** (above Claude's input, `z-index` over its background layer): drag grip / "Prompt" label + Dịch / Suggest switches (right) /
+VI box (grows to 150px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused) / Claude's toolbar row
+(+ / clock / model / Auto / send) / usage row = last child of Claude's input frame (re-appended by `mount()` after a re-render, once loaded), 2 columns "Session (5hr)" | "Weekly (7 day)"
+(name + used % / bar, grey / ≥ 70% orange / ≥ 90% red / "Resets at …"; from `suggest_server.py` `GET /usage` = `pc_claude.usage()`, cached 120 s (a request during the
+call gets the last values), first call 10 s after the panel loads, then every 60 s while visible (hidden → re-checked every 5 s), inserted
+only after the first answer with data (no data / HTTP error / server not up yet → retry after 5 s, doubling up to 60 s), DOM rebuilt only on change, no polling while off; shown only with `tokens.usage_api: true` in `.claude/promptclever.json`). Line breaks
 of the box reach the prompt as Shift+Enter breaks (`insertLineBreak`), never joined lines.
 
 **Suggest on / off** (switch right of Dịch, `localStorage` key `pt-suggest`, default Off): On appends the suggestion (kept in a variable, no input box: the text is already in "Final prompt"; the old box is commented out in `inject.js`)
@@ -45,7 +53,9 @@ prompt with the translation only. The suggestion is filled automatically (0.3 s 
 parallel with the translation) by the local suggest server; a send empties it. Enter while a suggestion is running waits for it
 ("⏳ chờ gợi ý, xong sẽ tự gửi") then sends.
 
-**Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): `extension.js` starts one per VS Code window on
+**Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): the SessionStart hook `tools/pc_suggest_start.py` starts it
+when none listens on the port (detached, `--detach`: runs until killed / reboot; stderr → `.tmp/pc_prompt-suggest.log`), so the usage row,
+Suggest and translation work with the extension disabled; `extension.js` also starts one per VS Code window on
 `127.0.0.1:<port>` (port = hash of the workspace path, 41000–48999), passes port + token to the panel as `pts=` / `ptk=` in the query of its
 `webview/index.js` URL (computed by the patched `getHtmlForWebview` inside Claude Code itself, same formula, so a panel restored
 before this extension activated has it too; no workspace folder → none, the box says so), restarts it when gone (check every minute; the same workspace in 2 windows

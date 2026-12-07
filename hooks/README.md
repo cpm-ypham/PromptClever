@@ -28,6 +28,8 @@ before, plain run after → output diff + median ms per PostToolUse hook. Real t
 | `pc_tokens.py` | Stop (+ status line) | tokens and API $ of the turn, "/clear NOW" warning | message only | `tokens` (`usage_api` off) |
 | `pc_reminder.py` | UserPromptSubmit | due re-measures of `.claude/reminders.json` | note only | — |
 | `pc_handoff.py` | Stop (`async`: background), PreCompact, SessionStart | session handoff written / re-injected | — | — |
+| `tools/pc_prompt_patch.py` | SessionStart (every source: startup, resume, clear, compact) | re-applies the pc_prompt patch (`claude-patch.js`) to Claude Code's panel when missing / older than `inject.js` (Claude Code update, edit), so the VS Code extension is not needed; only in the VS Code panel | one `systemMessage` line: patched → "Reload Window", or the patch error | env `PC_PROMPT_PATCH=0` = off |
+| `tools/pc_suggest_start.py` | SessionStart (every source, `async`) | starts the pc_prompt suggest server (usage row, Suggest, translation proxy) when none listens on its port, so the panel works without the VS Code extension; only in the VS Code panel | detached server, prints nothing | env `PC_PROMPT_AUTOSTART=0` = off |
 | `pc_setup.py --auto`, `pc_skills.py --sync` | SessionStart | reports missing install items · refreshes skill copies | report only | `setup.auto_write` |
 
 ## Reference

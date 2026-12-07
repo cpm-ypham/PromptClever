@@ -4,7 +4,8 @@
 extension.js starts one per VS Code window: python suggest_server.py --root <workspace> --port <n>
 (the port is a hash of the workspace path; inject.js reads it from the `pts=` query that claude-patch.js adds to
 the panel's webview/index.js URL). Binds 127.0.0.1 only; a browser request is answered only for a VS Code webview
-origin; exits when its stdin closes (the extension host is gone).
+origin; exits when its stdin closes (the extension host is gone). The SessionStart hook tools/pc_suggest_start.py
+also starts it (same port + token) when none listens, with --detach: no stdin watch, it runs until killed / reboot.
 Token (env PC_PROMPT_TOKEN, set by extension.js = claude-patch.js ptq('token'); the panel gets it as `ptk=`): every route
 but /ping needs header X-PT-Token = token, a POST needs Content-Type application/json (never a CORS "simple" request),
 POST /translate-config also an Origin (the panel only). No token in env -> a random one: nothing but /ping answers.
@@ -15,6 +16,8 @@ POST /translate-config also an Origin (the panel only). No token in env -> a ran
   POST /translate-config {"endpoint", "timeout"} -> saved config (https:// URL, http:// only to 127.0.0.1 / localhost,
                           timeout 1-5 s) or 400 {"error"}
   POST /translate {"q": [...], "sl", "tl"} -> {"body": <response of the configured endpoint>} (never a caller URL)
+  GET  /usage             -> {"enabled", "windows": {"five_hour"|"seven_day": {"pct", "resets_at"}} | null} (the usage row
+                          below Claude's toolbar row;pc_claude.usage(), cached USAGE_TTL s; enabled only with tokens.usage_api = true)
 (no HTTP route runs provider commands with caller-given arguments: the CLI --where below is the only way)
 
 Only exact names from the text are looked up, never prose words: paths / file names (`a/b/c`, `x.php`, route-like
@@ -695,6 +698,40 @@ def ping_proof(token, nonce):
     return hmac.new(token.encode(), nonce.encode(), 'sha256').hexdigest()
 
 
+USAGE_TTL = 120  # s between two /api/oauth/usage calls behind GET /usage (one per window open, shared by all panels)
+_usage = {'t': 0.0, 'windows': None}
+_usage_lock = threading.Lock()
+TOOLS_DIR = str(Path(__file__).resolve().parent.parent)  # pc_claude.py / pc_config.py
+
+
+def usage_summary():
+    """GET /usage: used % + reset time of the 5 h and weekly windows (pc_claude.usage(): the private /api/oauth/usage,
+    login token never printed / sent to the panel). {"enabled": false} unless .claude/promptclever.json
+    tokens.usage_api is true and not offline; a failed call keeps the last answer and retries after USAGE_TTL;
+    while a call runs, other requests get the last answer at once (no queue behind the 0.5-2 s HTTP call)."""
+    if TOOLS_DIR not in sys.path:
+        sys.path.insert(0, TOOLS_DIR)
+    import pc_claude  # cached in sys.modules after the first call
+    import pc_config
+    if pc_config.get('tokens.usage_api') is not True or pc_config.offline():
+        return {'enabled': False}
+    if time.time() - _usage['t'] >= USAGE_TTL and _usage_lock.acquire(blocking=False):
+        try:
+            _usage['t'] = time.time()
+            d = pc_claude.usage()
+            if d:
+                win = {}
+                for k in ('five_hour', 'seven_day'):
+                    w = d.get(k)
+                    if isinstance(w, dict):
+                        pct = w.get('utilization_precise', w.get('utilization'))
+                        win[k] = {'pct': pct if isinstance(pct, (int, float)) else None, 'resets_at': w.get('resets_at')}
+                _usage['windows'] = win or None
+        finally:
+            _usage_lock.release()
+    return {'enabled': True, 'windows': _usage['windows']}
+
+
 def make_handler(index, port, token):
     hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
 
@@ -750,6 +787,8 @@ def make_handler(index, port, token):
                 return self.reply(403, {'error': 'token'}, o)
             if self.path == '/translate-config':
                 return self.reply(200, dict(translate_config(), file=str(TRANSLATE_CONFIG)), o)
+            if self.path == '/usage':
+                return self.reply(200, usage_summary(), o)
             self.reply(404, {'error': 'not found'}, o)
 
         def do_POST(self):
@@ -796,6 +835,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', default='.')
     ap.add_argument('--port', type=int, default=0)
+    ap.add_argument('--detach', action='store_true',
+                    help='started by tools/pc_suggest_start.py (no extension host): do not exit when stdin closes')
     ap.add_argument('--query', help='CLI test: print the suggestion for this text and exit')
     ap.add_argument('--en', help='CLI test, with --query: its English translation (words() of the providers)')
     ap.add_argument('--where', help='CLI test: run this provider command line (e.g. "--show inject.js suggest") and exit')
@@ -843,7 +884,7 @@ def main():
             pass
         srv.shutdown()
 
-    if not sys.stdin.isatty():
+    if not a.detach and not sys.stdin.isatty():
         threading.Thread(target=watch_stdin, daemon=True).start()
     srv.serve_forever()
     return 0
