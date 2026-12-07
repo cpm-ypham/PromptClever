@@ -45,7 +45,8 @@ python .claude/promptclever/tools/pc_setup.py --install  # apply
 Start a new Claude Code session: hooks load only at session start.
 
 As a plugin: `.claude-plugin/plugin.json` + `hooks/hooks.json` run `tools/pc_setup.py --auto` at every session start,
-which does the same as `--install` silently (one line only when something changed).
+which only reports what is missing (one line, nothing written). It applies only when the project's
+`.claude/promptclever.json` has `"setup": {"auto_write": true}`; otherwise run `--install` yourself.
 
 ### Check, update, repair
 
@@ -107,7 +108,8 @@ python .claude/promptclever/tools/pc_setup.py --install  # cài thật
 Mở phiên Claude Code mới: hook chỉ được nạp khi bắt đầu phiên.
 
 Dạng plugin: `.claude-plugin/plugin.json` + `hooks/hooks.json` chạy `tools/pc_setup.py --auto` mỗi khi bắt đầu phiên,
-làm giống `--install` nhưng không in gì (chỉ một dòng khi có thay đổi).
+chỉ báo những gì còn thiếu (một dòng, không ghi gì). Chỉ tự ghi khi `.claude/promptclever.json` của dự án có
+`"setup": {"auto_write": true}`; nếu không, tự chạy `--install`.
 
 ### Kiểm tra, cập nhật, sửa lỗi cài đặt
 
@@ -181,7 +183,7 @@ Extracted from a real project (a PHP MVC app); the project still wires the hooks
 `.claude/settings.json` (`python -S "$CLAUDE_PROJECT_DIR/.claude/promptclever/hooks/<file>"`), and the project-specific parts
 (code index, page checks, framework skills, rules) stay in that project's `.claude/` as an adapter.
 
-Install: as a plugin, `hooks/hooks.json` runs `tools/pc_setup.py --auto` at every SessionStart, which copies the core
+Install: as a plugin, `hooks/hooks.json` runs `tools/pc_setup.py --auto` at every SessionStart, which reports what is missing (it writes only with config `setup.auto_write: true`; else `--install` does it): it copies the core
 into the project's `.claude/promptclever`, puts the files of `install/` at the same project paths (config files: only
 missing keys added; code files: a marked copy, refreshed when the core changes, a project file without the marker never
 overwritten), adds the missing hooks to `.claude/settings.json`, `/.tmp/` to `.gitignore`, and the skill copies. Without the plugin: clone into `.claude/promptclever`,

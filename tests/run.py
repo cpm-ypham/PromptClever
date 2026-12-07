@@ -243,7 +243,26 @@ def setup_cases(only):
             bad.append('settings.json created by the install not removed')
         return bad
 
-    for name, fn in (('fresh install + check', fresh), ('user settings kept', keeps_user_settings),
+    def auto_report_only(proj):
+        cfg = proj.root / '.claude' / 'promptclever.json'
+        if cfg.is_file():
+            cfg.unlink()
+        st = proj.root / '.claude' / 'settings.json'
+        before = st.read_text(encoding='utf-8') if st.is_file() else None
+        code, out_, err, _ = install(proj, '--auto')
+        bad = [] if code == 0 else [f'--auto exit {code}: {(out_ + err)[-200:]}']
+        if 'nothing changed' not in out_:
+            bad.append('--auto did not report: ' + out_.strip()[-200:])
+        if (st.read_text(encoding='utf-8') if st.is_file() else None) != before or cfg.is_file():
+            bad.append('--auto without setup.auto_write changed the project')
+        cfg.write_text(json.dumps({'setup': {'auto_write': True}}), encoding='utf-8')
+        code, out_, err, _ = install(proj, '--auto')
+        if code != 0 or not st.is_file() or 'PreToolUse' not in json.loads(st.read_text(encoding='utf-8')).get('hooks', {}):
+            bad.append(f'--auto with setup.auto_write did not install (exit {code}): {(out_ + err)[-200:]}')
+        return bad
+
+    for name, fn in (('--auto reports only unless setup.auto_write', auto_report_only),
+                     ('fresh install + check', fresh), ('user settings kept', keeps_user_settings),
                      ('broken settings.json → nothing written', broken_json), ('--rollback restores', manual_rollback)):
         case(name, fn)
     return out

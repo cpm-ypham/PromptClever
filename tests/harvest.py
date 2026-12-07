@@ -193,6 +193,7 @@ def main(argv):
     for (k, o), items in sorted(buckets.items()):
         for i, c in enumerate(items[:per], 1):
             cases.append({'name': f'real {k} {o} #{i}', 'hook': 'hooks/pc_shell.py', 'budget': 'normal',
+                          **({'config': {'shell': {'deny_decl': {'mode': 'deny'}}}} if o == 'deny' else {}),
                           'payload': {'tool_name': c['tool_name'], 'tool_input': c['tool_input'], 'cwd': '{ROOT}'},
                           'expect': {'decision': 'deny'} if o == 'deny' else {'silent': True}})
     print(f'{len(calls)} call(s) of {n} session(s): ' + ', '.join(f'{k}/{o} {len(v)}' for (k, o), v in sorted(buckets.items())))

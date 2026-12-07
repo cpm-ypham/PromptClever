@@ -8,7 +8,7 @@ origin; exits when its stdin closes (the extension host is gone).
 
   GET  /ping              -> {"ok", "root", "ready", "files", "symbols", "providers"}
   POST /suggest  {"text"} -> {"text": "<lines for the prompt>", "items": [...], "ms", "ready", "pending"}
-  POST /where    {"args"} -> {"text"}  a provider's full command line (where.py: --show, --outline, --and …)
+(no HTTP route runs provider commands with caller-given arguments: the CLI --where below is the only way)
 
 Only exact names from the text are looked up, never prose words: paths / file names (`a/b/c`, `x.php`, route-like
 `setting/item`), code-shaped identifiers (snake_case, camelCase, `$var`, `name(`, `A::b`, `a->b`) and anything in
@@ -653,27 +653,17 @@ def make_handler(index, port):
             o = self.origin()
             if o is None:
                 return self.reply(403, {'error': 'origin'})
-            if self.path not in ('/suggest', '/where'):
+            if self.path != '/suggest':
                 return self.reply(404, {'error': 'not found'}, o)
             n = int(self.headers.get('Content-Length') or 0)
             if n > 65536:
                 return self.reply(413, {'error': 'too large'}, o)
             try:
                 body = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
-                if self.path == '/where':
-                    args = body.get('args', [])
-                    if not isinstance(args, list):
-                        raise ValueError
-                else:
-                    text = str(body.get('text', ''))
-                    en = str(body.get('en', '') or '')
+                text = str(body.get('text', ''))
+                en = str(body.get('en', '') or '')
             except (ValueError, AttributeError):
                 return self.reply(400, {'error': 'json'}, o)
-            if self.path == '/where':
-                try:
-                    return self.reply(200, {'text': index.run(args)}, o)
-                except Exception as e:  # noqa: BLE001  timeout / provider error
-                    return self.reply(500, {'error': f'{type(e).__name__}: {e}'[:300]}, o)
             self.reply(200, index.suggest(text, en=en), o)
 
         def log_message(self, *a):

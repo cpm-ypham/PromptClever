@@ -95,6 +95,9 @@ CODE_SUFFIXES = tuple(DECL.get('suffixes', ['.php', '.py', '.js', '.mjs', '.cjs'
                                              '.java', '.go', '.rb', '.cs']))
 CODE_TYPES = set(DECL.get('types', ['php', 'py', 'python', 'js', 'javascript', 'ts', 'typescript', 'java', 'go', 'ruby']))
 DECL_MARKER = DECL.get('marker', 'pc:grep-ok')
+# mode: warn (default: the grep runs, the model gets the reason as context) · log (only a line in .tmp/shell.log) ·
+# deny (blocked). Every decl hit is logged, so a project measures it before choosing deny.
+DECL_MODE = DECL.get('mode', 'warn')
 DECL_REASON = DECL.get('reason', (
     "Do not grep declarations (function / def / class …) of code: it lists a file line by line. One file: "
     "`python .claude/promptclever/skills/where/scripts/where.py --outline <file> [text]` (functions / classes / blocks "
@@ -425,6 +428,21 @@ def unterminated(cmd):
     return pending[0][0] if pending else None
 
 
+def log_decl(hook, cmd):
+    """One JSON line per declaration grep in <project>/.tmp/shell.log (evidence before switching to deny)."""
+    root = os.environ.get('CLAUDE_PROJECT_DIR') or CWD
+    try:
+        log = os.path.join(root, '.tmp', 'shell.log')
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        import time
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'rule': 'deny_decl', 'mode': DECL_MODE,
+                                'tool': hook.get('tool_name'), 'input': (cmd or json.dumps(hook.get('tool_input'),
+                                ensure_ascii=False))[:300]}, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
 def main():
     try:
         hook = json.loads((_RAW if _RAW is not None else sys.stdin.buffer.read()).decode('utf-8'))
@@ -435,6 +453,7 @@ def main():
     name = hook.get('tool_name', '')
     cmd = str((hook.get('tool_input') or {}).get('command', ''))
     reason = decl_search(name, hook.get('tool_input') or {}, cmd) if name in ('Grep', 'Bash', 'PowerShell') else ''
+    decl = bool(reason)
     if reason:
         pass  # declaration grep: reason set
     elif name == 'Grep':
@@ -452,7 +471,15 @@ def main():
         if word:
             reason = (f"Heredoc `<<{word}` has no terminator line `{word}` (alone, at column 0): bash fails with "
                       "'unexpected EOF'. Add it, use a distinct word per heredoc, or Write the script to the scratchpad.")
+    if reason and decl and DECL_MODE != 'deny':
+        log_decl(hook, cmd)
+        if DECL_MODE == 'warn':
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext':
+                                                     'Declaration grep (allowed, shell.deny_decl.mode warn). ' + reason}}))
+        return
     if reason:
+        if decl:
+            log_decl(hook, cmd)
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
                                                  'permissionDecision': 'deny',
                                                  'permissionDecisionReason': reason}}))

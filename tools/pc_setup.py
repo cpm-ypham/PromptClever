@@ -3,8 +3,9 @@
   python .claude/promptclever/tools/pc_setup.py            # dry run: one line per thing it would create / add / update
   python .claude/promptclever/tools/pc_setup.py --install  # apply (= --write): first install after a clone, or repair
   python .claude/promptclever/tools/pc_setup.py --check    # exit 1 when something is missing or stale
-  pc_setup.py --auto      # SessionStart hook (plugin hooks/hooks.json + the project's settings.json): apply silently,
-                          # one line only when something changed
+  pc_setup.py --auto      # SessionStart hook (plugin hooks/hooks.json + the project's settings.json): report only, one
+                          # line when something is missing; applies (one line of what changed) only when the project's
+                          # .claude/promptclever.json has setup.auto_write: true
 
 Project root: $CLAUDE_PROJECT_DIR, else the parent of the `.claude` folder holding this core, else the cwd.
 Every file PromptClever owns outside the core (its code, the schema of its config) is stored in the core first;
@@ -23,7 +24,7 @@ the core runs without it and its writer creates it.
   ignore   <root>/.gitignore: /.tmp/ (state, logs, handoff of the hooks)
   skills   tools/pc_skills.py --write: skills/<name>/SKILL.md (+ project part) → <root>/.claude/skills/<name>/SKILL.md
 
-Safety of a write (--install / --auto, only when something is to change):
+Safety of a write (--install, or --auto with setup.auto_write; only when something is to change):
   preflight  every JSON file it would merge must parse and every target must be writable; else nothing is written,
              one `error:` line each, exit 2
   backup     every project file it may change (settings.json, .gitignore, install targets) → .tmp/pc_setup-backup/<time>/
@@ -318,6 +319,15 @@ def verify():
     return bad
 
 
+def auto_write():
+    """config setup.auto_write: the SessionStart run (--auto) may apply; default False = report only."""
+    try:
+        cfg = json.loads((ROOT / '.claude' / 'promptclever.json').read_text(encoding='utf-8'))
+        return (cfg.get('setup') or {}).get('auto_write') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def plan_all(write, auto, fresh):
     todo = step_core(write) + step_install(write) + step_hooks(write) + step_ignore(write)
     return todo + step_skills(write, auto and not fresh)
@@ -325,7 +335,7 @@ def plan_all(write, auto, fresh):
 
 def main(argv):
     auto, check = '--auto' in argv, '--check' in argv
-    write = auto or '--write' in argv or '--install' in argv
+    write = (auto and auto_write()) or '--write' in argv or '--install' in argv
     if '--rollback' in argv:
         i = argv.index('--rollback')
         src = Path(argv[i + 1]) if i + 1 < len(argv) else max((p for p in BACKUP_DIR.glob('*') if p.is_dir()), default=None)
@@ -353,9 +363,14 @@ def main(argv):
             print(f'PromptClever setup rollback: {"; ".join(bad)} → restored {saved.relative_to(ROOT).as_posix()}')
             return 1
     if auto:
-        if todo:
+        if todo and write:
             print(f'PromptClever setup: {len(todo)} item(s) (python .claude/promptclever/tools/pc_setup.py lists what is '
                   f'left): ' + ' · '.join(todo) + '. New hooks run from the next session.')
+        elif todo:  # report only: a plugin never changes the project unasked
+            print(f'PromptClever setup: {len(todo)} item(s) not installed, nothing changed: ' + ' · '.join(todo[:8])
+                  + (' …' if len(todo) > 8 else '') + f'. Review with `python "{Path(__file__).resolve()}"` (dry run), '
+                  'apply with `--install` (backup + rollback); or set setup.auto_write: true in '
+                  '.claude/promptclever.json to apply at session start.')
         return 0
     for line in todo:
         print(('+ ' if write and not line.startswith('conflict') else '  ') + line)
