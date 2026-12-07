@@ -42,7 +42,7 @@ STUCK_MIN = 60  # background task running this long → "check it or TaskStop" i
 DONE_MARK = pc_config.get('tokens.done_mark') or ''
 # tokens.usage_api: true = also ask the private /api/oauth/usage (login token of the credentials file, never printed /
 # stored) for used % + reset times when the status line payload lacks them; default off (an undocumented endpoint)
-USAGE_API = pc_config.get('tokens.usage_api') is True
+USAGE_API = pc_config.get('tokens.usage_api') is True and not pc_config.offline()
 USAGE_EVERY_S = 900        # refresh used % from /api/oauth/usage at most every 15 min
 RETRY_S = 600              # after a failed / empty usage answer, ask again no sooner than this
 HIST_FILE = RATE_FILE.parent / 'usage_cost.json'  # [kind, window end, t, used %, API $ of this machine at t] per usage read
@@ -199,9 +199,43 @@ def fetch_window_end(now):
     ok = saved.get('resets_at') and saved['resets_at'] > now
     if since < (USAGE_EVERY_S if ok else RETRY_S):
         return
-    out = dict(saved, checked_at=now)
+    out = dict(saved, checked_at=now)  # claimed now: the next Stop does not start a second fetch
     if not ok:
         out['resets_at'] = None
+    write_rate(out)
+    # the HTTP call (0.5-2 s, the P95 of this hook) runs in a detached process; this turn shows the saved values,
+    # the next one the fresh answer
+    import subprocess
+    kw = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'close_fds': True}
+    if sys.platform == 'win32':
+        kw['creationflags'] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw['start_new_session'] = True
+    try:
+        subprocess.Popen([sys.executable, '-S', str(Path(__file__).resolve()), '--fetch-usage', str(now)], **kw)
+    except OSError:
+        pass
+
+
+def write_rate(data):
+    """RATE_FILE written whole (temp file + replace): a parallel reader never sees half a file."""
+    RATE_FILE.parent.mkdir(exist_ok=True)
+    tmp = RATE_FILE.with_suffix('.tmp')
+    try:
+        tmp.write_text(json.dumps(data), encoding='utf-8')
+        tmp.replace(RATE_FILE)
+    except OSError:  # Windows: target open by a reader → plain write
+        RATE_FILE.write_text(json.dumps(data), encoding='utf-8')
+
+
+def fetch_usage(now):
+    """--fetch-usage (detached, started by fetch_window_end): one /api/oauth/usage read → RATE_FILE.
+    A failed / empty answer leaves the claimed checked_at → next try after RETRY_S."""
+    try:
+        saved = json.loads(RATE_FILE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        saved = {}
+    out = dict(saved)
     try:
         oauth = pc_claude.oauth()
         usage = pc_claude.usage(block=oauth)
@@ -224,9 +258,8 @@ def fetch_window_end(now):
             samples.append([now, out['used_percentage']])
         out['samples'] = samples
     except Exception:
-        pass
-    RATE_FILE.parent.mkdir(exist_ok=True)
-    RATE_FILE.write_text(json.dumps(out), encoding='utf-8')
+        return
+    write_rate(out)
 
 
 _ALL_CALLS = None
@@ -413,9 +446,18 @@ def window_cost(start, now):
     from pc_costbench import parse_ts
     tokens = cost = 0
     kinds = [0, 0, 0]
+    # transcript timestamps are UTC 'YYYY-MM-DDTHH:MM:SS.mmmZ': same-format strings compare like the times
+    # (no datetime per call, ~19k calls a week); any other form is parsed
+    utc = timezone.utc
+    lo = start.astimezone(utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:23] + 'Z'
+    hi = now.astimezone(utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:23] + 'Z'
     for ts, t, c, cr, new, out in all_calls(now).values():
-        d = parse_ts(ts)
-        if d and start <= d <= now:
+        if isinstance(ts, str) and len(ts) == 24 and ts[-1] == 'Z' and ts[19] == '.':
+            inside = lo <= ts <= hi
+        else:
+            d = parse_ts(ts)
+            inside = bool(d) and start <= d <= now
+        if inside:
             tokens += t
             cost += c
             kinds[0] += cr
@@ -748,6 +790,9 @@ def main():
     try:
         if sys.argv[1:2] == ['--statusline']:
             sys.stdout.buffer.write(save_rate_limits().encode('utf-8'))
+            return
+        if sys.argv[1:2] == ['--fetch-usage'] and USAGE_API:  # detached child of fetch_window_end
+            fetch_usage(int(sys.argv[2]) if sys.argv[2:3] and sys.argv[2].isdigit() else int(__import__('time').time()))
             return
         if sys.argv[1:2] == ['--fit']:  # quota weights per token type (HIST_FILE), raw numbers
             for kind in ('5h', '7d'):

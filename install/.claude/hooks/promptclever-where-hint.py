@@ -6,7 +6,8 @@ When the Grep pattern (or the pattern of a shell grep / rg / Select-String) is o
 language key, table, `table.column`) or one route (`setting/tool/log`), this hook runs
 `where.py <term>` and adds its first MAX_LINES lines to Claude's context, so follow-up greps for callers are not needed.
 Nothing is denied and the grep result is untouched (where.py does not index free text; accuracy stays with the grep).
-Off unless config `where.hint: true` (opt-in: it adds ~0.7 s per grep, P95 1.5 s). Silent when: where.py finds nothing named so, the search is in vendor / .tmp / config `where.hint_skip` (regex of
+Off unless config `where.hint: true` (opt-in: it added ~0.7 s per grep, P95 1.5 s, before 2026-12-07; where.py now runs in
+this process and its freshness check reads a stamp: ~0.35-0.45 s per hook run on the bench, MEASUREMENTS.md). Silent when: where.py finds nothing named so, the search is in vendor / .tmp / config `where.hint_skip` (regex of
 paths, e.g. a read-only sibling repo), the command already runs where.py,
 or this term was hinted before in the session (state: .tmp/where-hint.json). Never fails the tool call.
 Replay over past transcripts: `python .claude/hooks/promptclever-where-hint.py --replay [--last N]` (hit rate, ms per lookup).
@@ -26,7 +27,7 @@ try:
     import pc_config
 except ImportError:  # core missing (its own repo): no hint, never an error on the tool call
     sys.exit(0)
-if pc_config.get('where.hint') is not True and '--replay' not in sys.argv:  # opt-in: ~0.7 s avg per grep (MEASUREMENTS.md)
+if pc_config.get('where.hint') is not True and '--replay' not in sys.argv:  # opt-in: ~0.4 s per grep (MEASUREMENTS.md)
     sys.exit(0)
 _extra = pc_config.get('where.hint_skip')  # project paths never hinted (regex), e.g. a read-only v1 repo
 EXTRA_SKIP = re.compile(_extra, re.I) if _extra else None
@@ -114,10 +115,38 @@ def search_terms(name, inp):
     return terms_of(m.group(3)) if m else []
 
 
+_WHERE = []  # where.py imported once per process (hook: one search; --replay: many)
+
+
+def run_where(term):
+    """where.py <term> in this process: no second interpreter + imports (~0.1 s per grep on Windows).
+    Its stdout is captured; any failure (import, plugin, SystemExit) falls back to the subprocess with a timeout."""
+    import contextlib
+    import io
+    old_argv, old_cwd = sys.argv, os.getcwd()
+    try:
+        buf = io.TextIOWrapper(io.BytesIO(), encoding='utf-8', errors='replace')  # where_core reconfigures stdout
+        sys.argv = [str(WHERE), term]
+        os.chdir(ROOT)
+        with contextlib.redirect_stdout(buf):  # import inside: a plugin printing at import stays out of the hook JSON
+            if not _WHERE:
+                sys.path.insert(0, str(WHERE.parent))
+                import where as w  # .claude/promptclever/skills/where/scripts/where.py
+                _WHERE.append(w)
+            _WHERE[0].main()
+        buf.flush()
+        return buf.buffer.getvalue().decode('utf-8', 'replace')
+    except BaseException:  # noqa: BLE001  SystemExit included: never let where.py end the hook
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
+        return subprocess.run([sys.executable, str(WHERE), term], capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=15, env=env, cwd=str(ROOT)).stdout
+    finally:
+        sys.argv = old_argv
+        os.chdir(old_cwd)
+
+
 def lookup(term, max_lines=MAX_LINES):
-    env = dict(os.environ, PYTHONIOENCODING='utf-8')
-    out = subprocess.run([sys.executable, str(WHERE), term], capture_output=True, text=True, encoding='utf-8',
-                         errors='replace', timeout=15, env=env, cwd=str(ROOT)).stdout
+    out = run_where(term)
     lines = [ln[:300] for ln in out.splitlines() if ln.strip() and not ln.startswith('(index rebuilt')]
     if not lines or lines[0].startswith('nothing named'):
         return None

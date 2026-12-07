@@ -298,11 +298,57 @@ REF_SKIP_REL = set(C.CFG.get('ref_skip', []))  # paths from the root (config whe
 
 
 def _walk_refs(os, Path):
-    """os.walk of the repo without the dirs show_file_refs skips."""
+    """(dirpath, rel_dir, dirs, fnames) of an os.walk of the repo without the dirs show_file_refs skips."""
+    cut = len(str(ROOT)) + 1
     for dirpath, dirs, fnames in os.walk(ROOT):
-        rel_dir = Path(dirpath).relative_to(ROOT).as_posix()
+        rel_dir = dirpath[cut:].replace('\\', '/') or '.'
         dirs[:] = [d for d in dirs if d not in REF_SKIP and (f'{rel_dir}/{d}' if rel_dir != '.' else d) not in REF_SKIP_REL]
-        yield dirpath, dirs, fnames
+        yield dirpath, rel_dir, dirs, fnames
+
+
+_PATH_RUN = re.compile(r'[\w./$-]*')
+_PATH_CH = re.compile(r'[\w./$-]')
+
+
+def _name_matches(ln, base, rx):
+    """Distinct rx matches (`[\\w./$-]*` + base) of one line. A match lies inside one run of path chars, so rx runs only on
+    the run around each occurrence of base: same matches, but a 4 MB one-line JSON no longer costs seconds."""
+    if _PATH_RUN.fullmatch(base) is None:
+        return {m.group(0) for m in rx.finditer(ln)}
+    out, done, j = set(), set(), ln.find(base)
+    while j >= 0:
+        lo = max(0, j - 4096)
+        a = j
+        while a > lo and _PATH_CH.match(ln, a - 1):  # back to the run start (a regex search from lo is quadratic)
+            a -= 1
+        if a == lo and lo:  # run longer than the window: whole line
+            return {m.group(0) for m in rx.finditer(ln)}
+        e = _PATH_RUN.match(ln, j).end()
+        if a not in done:
+            done.add(a)
+            out.update(m.group(0) for m in rx.finditer(ln, a, e))
+        j = ln.find(base, e)
+    return out
+
+
+def _rg_holding(text):
+    """Files (rel) whose bytes hold `text`, by ripgrep over the same tree (ignore files off, skips as _walk_refs; a superset
+    is fine: the walk decides); None = no rg / rg failed → read every file."""
+    if not C.RG:
+        return None
+    cmd = [C.RG, '-l', '-F', '-a', '--no-ignore', '--hidden', '--no-messages', '--path-separator', '/']
+    for d in sorted(REF_SKIP):
+        cmd += ['-g', f'!{d}/']
+    for r in sorted(REF_SKIP_REL):
+        cmd += ['-g', f'!/{r}/']
+    try:
+        out = subprocess.run(cmd + ['-e', text, '.'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                             cwd=str(ROOT), timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode > 1:
+        return None
+    return {ln[2:] if ln.startswith('./') else ln for ln in out.stdout.splitlines()}
 
 
 def show_file_refs(term, stem=False):
@@ -316,15 +362,15 @@ def show_file_refs(term, stem=False):
     bbase = base.encode('utf-8')
     rx = re.compile(r'[\w./$-]*(?<![\w-])' + re.escape(base) + r'(?![\w-])')
     named, refs, n = [], [], 0
-    if stem and not any(fn.rsplit('.', 1)[0] == base for _, _, fns in _walk_refs(os, Path) for fn in fns):
+    if stem and not any(fn.rsplit('.', 1)[0] == base for _, _, _, fns in _walk_refs(os, Path) for fn in fns):
         return False  # names-only pass first: a miss costs no file reads
-    for dirpath, dirs, fnames in _walk_refs(os, Path):
-        rel_dir = Path(dirpath).relative_to(ROOT).as_posix()
+    holding = _rg_holding(base)  # rg finds the files holding the name; the walk keeps its order and skips
+    for dirpath, rel_dir, dirs, fnames in _walk_refs(os, Path):
         for fn in fnames:
             rel = f'{rel_dir}/{fn}' if rel_dir != '.' else fn
             if fn == base or (stem and fn.rsplit('.', 1)[0] == base):
                 named.append(rel)
-            if not fn.endswith(REF_EXT) or '.min.' in fn:
+            if not fn.endswith(REF_EXT) or '.min.' in fn or (holding is not None and rel not in holding):
                 continue
             try:
                 data = Path(dirpath, fn).read_bytes()
@@ -333,7 +379,7 @@ def show_file_refs(term, stem=False):
             if bbase not in data:  # bytes test first: decoding all ~50 MB was most of the time
                 continue
             text = data.decode('utf-8', 'replace')
-            rows = [(i, sorted({m.group(0) for m in rx.finditer(ln)})) for i, ln in enumerate(text.splitlines(), 1) if base in ln]
+            rows = [(i, sorted(_name_matches(ln, base, rx))) for i, ln in enumerate(text.splitlines(), 1) if base in ln]
             rows = [(i, t) for i, t in rows if t]
             if rows:
                 refs.append((rel, rows))

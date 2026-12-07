@@ -1,0 +1,20 @@
+{
+  "name": "promptclever",
+  "owner": {
+    "name": "cpm-ypham",
+    "url": "https://github.com/cpm-ypham"
+  },
+  "metadata": {
+    "description": "PromptClever: hooks, skills and self-measure tools for the Claude Code agent loop."
+  },
+  "plugins": [
+    {
+      "name": "promptclever",
+      "source": "./",
+      "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, call budget, shell guard, turn tokens + /clear warning, session handoff, self-measure tools.",
+      "category": "productivity",
+      "homepage": "https://github.com/cpm-ypham/promptclever",
+      "license": "MIT"
+    }
+  ]
+}

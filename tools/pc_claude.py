@@ -10,7 +10,7 @@ layout (none of it is a stable public API) is fixed here once. Stdlib only, chea
   project_slug(root)                     folder name Claude Code gives a project path (non-alphanumerics → -)
   projects_dir(root)                     <projects_root>/<slug>: session transcripts <session>.jsonl + memory/
   transcripts(directory, newest_first=True, limit=None)   *.jsonl of a project folder, by mtime
-  all_transcripts()                      every *.jsonl under projects_root() (subagents too)
+  all_transcripts()                      every *.jsonl under projects_root() (subagents too); offline: this project's only
   subagent_transcripts(session_file)     <session>/subagents/*.jsonl
   parent_transcript(path)                <session>.jsonl of a subagent transcript, else None
   subagent_transcript(session, agent_id) <session>/subagents/agent-<agent_id>.jsonl when it exists, else None
@@ -23,9 +23,11 @@ layout (none of it is a stable public API) is fixed here once. Stdlib only, chea
   hook_output(event, deny=None, context=None, ask=None)
                                          JSON text a hook prints: deny / ask = permissionDecision + reason
                                          (PreToolUse), context = additionalContext shown to the model
-  oauth()                                claudeAiOauth block of the login credentials, or None (never printed / stored)
+  oauth()                                claudeAiOauth block of the login credentials, or None (never printed / stored;
+                                         None without reading when pc_config.offline())
   plan(oauth_block)                      'max_20x' / subscription type of a credentials block
   usage(timeout=5)                       GET /api/oauth/usage (no model call, no tokens) → dict, or None on any error
+                                         (None without a network call when pc_config.offline())
 
 Known layout (Claude Code 2.x, checked 2026-12): transcript rows {type: user|assistant|attachment|system|…,
 timestamp, uuid, message: {id, model, usage, content}}; subagent rows carry isSidechain + agentId, their first user
@@ -67,8 +69,17 @@ def transcripts(directory, newest_first=True, limit=None):
     return files[:limit] if limit else files
 
 
+def _offline():
+    import pc_config  # same folder: on sys.path of every importer
+    return pc_config.offline()
+
+
 def all_transcripts():
-    root = projects_root()
+    if _offline():  # air-gapped: this project's transcripts only
+        import pc_config
+        root = projects_dir(pc_config.ROOT_S)
+    else:
+        root = projects_root()
     return list(root.glob('**/*.jsonl')) if root.is_dir() else []
 
 
@@ -150,6 +161,8 @@ def hook_output(event, deny=None, context=None, ask=None):
 
 
 def oauth():
+    if _offline():
+        return None
     try:
         cred = json.loads((config_dir() / '.credentials.json').read_text(encoding='utf-8'))
         block = cred.get('claudeAiOauth')
@@ -164,6 +177,8 @@ def plan(block):
 
 
 def usage(timeout=5, block=None):
+    if _offline():
+        return None
     block = block or oauth()
     if not block:
         return None

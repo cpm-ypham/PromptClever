@@ -3,7 +3,10 @@
 Wired in the project's `.claude/settings.json` through the runner, `python -S "$CLAUDE_PROJECT_DIR/.claude/hooks/promptclever-run.py" hooks/<file>`; `tools/pc_setup.py` adds the missing ones (its `HOOKS` list) and `hooks.json` (plugin) runs only that setup at SessionStart. A project's own hooks are documented in its `.claude/hooks/README.md`.
 
 Claude Code files (transcripts, credentials, usage API, hook output JSON) are read only through `tools/pc_claude.py`
-(compatibility layer): a change of Claude Code's internal layout is fixed there once.
+(compatibility layer): a change of Claude Code's internal layout is fixed there once. Config `offline: true` (or env
+`PROMPTCLEVER_OFFLINE=1`, `pc_config.offline()`) makes it refuse credentials, the usage API and other projects' transcripts.
+Every decision a hook returns (deny / warn / Stop block) is also one line of `.tmp/promptclever-audit.jsonl`
+(`tools/pc_audit.py`; config `audit: false` = off).
 Fixture tests + latency P95 per hook (temp project, no real data): `python .claude/promptclever/tests/run.py` (`tests/README.md`).
 
 Speed: every hook runs as `python -S` (no `site`: −20 ms per call) → stdlib only, no pip packages; heavy imports
@@ -24,7 +27,7 @@ before, plain run after → output diff + median ms per PostToolUse hook. Real t
 | `pc_router.py stop` | Stop | runs the project's verify on touched files | blocks at most 2× | `verify` |
 | `pc_tokens.py` | Stop (+ status line) | tokens and API $ of the turn, "/clear NOW" warning | message only | `tokens` (`usage_api` off) |
 | `pc_reminder.py` | UserPromptSubmit | due re-measures of `.claude/reminders.json` | note only | — |
-| `pc_handoff.py` | Stop, PreCompact, SessionStart | session handoff written / re-injected | — | — |
+| `pc_handoff.py` | Stop (`async`: background), PreCompact, SessionStart | session handoff written / re-injected | — | — |
 | `pc_setup.py --auto`, `pc_skills.py --sync` | SessionStart | reports missing install items · refreshes skill copies | report only | `setup.auto_write` |
 
 ## Reference
@@ -40,7 +43,7 @@ before, plain run after → output diff + median ms per PostToolUse hook. Real t
   Verify passed but W `docs-sync` (a changed hook / tool / skill / agent file named by docs that did not change) → blocks once per batch (`docs_asked`): update the docs or say they are not affected.
 - Due re-measures on UserPromptSubmit (`pc_reminder.py`): entries of `.claude/reminders.json` (`id`, `due` YYYY-MM-DD, `say` = what to check + its baseline, `run` = command, `then` = how to decide) with `due` <= today, oldest first, at most 2 per prompt (`MAX_PER_PROMPT`), each at most once per day (`.tmp/reminder.json`) → `additionalContext` to Claude: after the user's request, run, compare, decide, delete the entry (too little data → move `due` 7 days), report under "Đo lại theo lịch". The user never has to remember or type anything; prompts that are task notifications / messages from other sessions are skipped. The agent adds an entry when it ships a change that needs a re-measure. `pc_reminder.py` also keeps the prompt log of the skill router (`pc_router.log_prompt`: last 5 prompts in `.tmp/skill-router/<sid>.json` for the Stop miss log, typed `/skill` → metric `use` for `/skill-report`); a failure there never stops the reminders.
 - Tokens of the turn on Stop (`pc_tokens.py`):
-  - real 5 h usage window (only with config `tokens.usage_api: true`, default off: undocumented endpoint): time_end = `five_hour.resets_at` of `/api/oauth/usage` (login token, no model tokens; fetched at most every 15 min → used % of the 5 h + weekly window) → `.tmp/rate_limits.json`, time_start = time_end − 5 h;
+  - real 5 h usage window (only with config `tokens.usage_api: true`, default off: undocumented endpoint): time_end = `five_hour.resets_at` of `/api/oauth/usage` (login token, no model tokens; fetched at most every 15 min → used % of the 5 h + weekly window) → `.tmp/rate_limits.json`, time_start = time_end − 5 h; the HTTP call runs in a detached child (`pc_tokens.py --fetch-usage <now>`, the Stop hook only claims `checked_at` and starts it) → that turn shows the saved values, the next one the fresh answer (was the P95 of the hook: 1-2 s);
   - this machine's tokens + API $ in that window (per transcript: bytes read + calls cached in `.tmp/token_cache.json`, only appended bytes read; one count per message id across files);
   - at each usage read, API $ + tokens per type (cache read, new input = input + cache write, output) of both windows at that moment + used % → `.tmp/usage_cost.json` (35 days);
   - quota weights (`fit_weights`): least squares without intercept, weights ≥ 0, used % ~ cache read + new input + output over every sample (≥ 12 per window kind) → "• Quota weights 5h / week (N samples, R²): vs output: cache read ×a (API ×…) · new input ×b (API ×…) · 1M output = c%"; raw: `python .claude/promptclever/hooks/pc_tokens.py --fit`; shown: "100% ≈ $X (N windows)" on the 5 h line, "100% ≈ $X ≈ N× plan price (N weeks)" on the weekly line = 100 × Σ$ / Σ% over the latest sample of each window with % ≥ 5 (`full_cost`), plan $ from `subscriptionType` / `rateLimitTier` (`PLAN_USD`, per week = month × 12 / 52); this machine only → lower bound;

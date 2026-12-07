@@ -64,6 +64,12 @@ def get(key, default=None):
     return node
 
 
+def offline():
+    """Air-gapped mode: config `offline: true` or env PROMPTCLEVER_OFFLINE=1 → no network call, no credentials read,
+    no transcript of another project read (enforced in tools/pc_claude.py)."""
+    return os.environ.get('PROMPTCLEVER_OFFLINE') == '1' or get('offline') is True
+
+
 def repos(patterns=None):
     """patterns: globs of nested repos; None = config `repos`."""
     from pathlib import Path

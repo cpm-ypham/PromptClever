@@ -4,6 +4,15 @@ Numbers behind each decision: `MEASUREMENTS.md`.
 
 ## 2026-12-07
 
+- **Standard plugin install**: `.claude-plugin/marketplace.json` (`/plugin marketplace add cpm-ypham/promptclever`,
+  `/plugin install promptclever@promptclever`), `plugin.json` with author / homepage / repository / license / keywords,
+  command `/promptclever:setup [dry|check|rollback]` (`commands/setup.md`, runs `tools/pc_setup.py`); the session-start
+  report of `pc_setup.py --auto` names it.
+- **Review 6 (docs, privacy)**: README sections "When to use / when not to use" and "Troubleshooting" (latency, hook
+  not running, unexplained denies, conflicts with other plugins), `MEASUREMENTS.md` linked first; offline / air-gapped
+  mode (config `offline: true` or env `PROMPTCLEVER_OFFLINE=1`: no network, no credentials, this project's transcripts
+  only, in `tools/pc_claude.py`); audit trail of every hook decision → `.tmp/promptclever-audit.jsonl`,
+  report `tools/pc_audit.py`; usage API stays off by default, stated as the only network call.
 - **Fixes (review 4)**: CI lint clean again (`pc_hooktime.py` unused import); `pc_setup.py` rolls back when
   `pc_skills.py --write` fails and checks the skill copies after a write; one install flag in every message
   (`--install`); the `/where` hint after a grep is opt-in (config `where.hint: true`, ~0.7 s per grep);

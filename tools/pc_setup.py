@@ -85,6 +85,9 @@ HOOKS = [
     ('SessionStart', 'clear|compact', 'tools/pc_handoff.py --inject', 15),
     ('SessionStart', 'startup', 'tools/pc_handoff.py --inject-auto', 15),
 ]
+# Run in the background (Claude Code `"async": true`, no wait): hooks whose only effect is a file, no output to wait for.
+# Stop handoff: written ~0.1 s after the turn, read only after a later /clear. Not PreCompact: compaction reads it at once.
+ASYNC = {('Stop', 'tools/pc_handoff.py')}
 COPY_SKIP = shutil.ignore_patterns('.git', '__pycache__', 'node_modules', '*.vsix', '*.xlsx', '~$*')
 KEY_RX = re.compile(r'(\.claude/hooks/promptclever-(?!run\.py)[\w-]+\.py|(?:hooks|tools)/pc_\w+\.py(?:[ \t]+--?[\w-]+|[ \t]+\w+)*)')
 
@@ -197,6 +200,12 @@ def step_hooks(write):
     if fixed:
         out.append(f'hooks: settings.json {fixed} command(s) `python` → `{PY}` (`{"python3" if PY == "python" else "python"}` '
                    'not found on this machine)')
+    for ev, groups in events.items():  # side-effect-only hooks: background (`async`), set on existing entries too
+        for g in groups:
+            for h in g.get('hooks', []):
+                if (ev, hook_key(h.get('command'))) in ASYNC and h.get('async') is not True:
+                    h['async'] = True
+                    out.append(f'hooks: settings.json {ev} {hook_key(h.get("command"))} → async (writes a file, prints nothing)')
     for event, matcher, key, timeout in HOOKS:
         if (event, key) in have:
             continue
@@ -204,6 +213,8 @@ def step_hooks(write):
         hook = {'type': 'command', 'command': cmd}
         if timeout:
             hook['timeout'] = timeout
+        if (event, key) in ASYNC:
+            hook['async'] = True
         groups = events.setdefault(event, [])
         group = next((g for g in groups if g.get('matcher') == matcher), None)
         if group is None:
@@ -406,8 +417,8 @@ def main(argv):
                   f'left): ' + ' · '.join(todo) + '. New hooks run from the next session.')
         elif todo:  # report only: a plugin never changes the project unasked
             print(f'PromptClever setup: {len(todo)} item(s) not installed, nothing changed: ' + ' · '.join(todo[:8])
-                  + (' …' if len(todo) > 8 else '') + f'. Review with `python "{Path(__file__).resolve()}"` (dry run), '
-                  'apply with `--install` (backup + rollback); or set setup.auto_write: true in '
+                  + (' …' if len(todo) > 8 else '') + '. Apply with `/promptclever:setup` (plugin) or '
+                  f'`python "{Path(__file__).resolve()}" --install` (backup + rollback; no flag = dry run); or set setup.auto_write: true in '
                   '.claude/promptclever.json to apply at session start.')
         return 0
     for line in todo:

@@ -247,9 +247,12 @@ def on_stop(payload, triggers, state):
         if docs and not state.get('docs_asked'):  # once per batch: then the model's call (updated / not needed)
             state['docs_asked'] = True
             metric('block', 'docs-sync', n=len(docs))
-            print(json.dumps({'decision': 'block', 'reason': 'Docs describe files changed in this session but were not updated. '
-                              'Update every doc whose content this change made wrong (behavior, options, output, file names); '
-                              'if none is affected, say so in one line of the reply.\n' + '\n'.join(docs[:15])}, ensure_ascii=False))
+            reason = ('Docs describe files changed in this session but were not updated. '
+                      'Update every doc whose content this change made wrong (behavior, options, output, file names); '
+                      'if none is affected, say so in one line of the reply.\n' + '\n'.join(docs[:15]))
+            import pc_audit
+            pc_audit.log('pc_router', 'block', None, reason, sid=str(sid)[:8], check='docs-sync')
+            print(json.dumps({'decision': 'block', 'reason': reason}, ensure_ascii=False))
             return 'block'
         state['touched'], state['blocks'], state['docs_asked'] = [], 0, False
         metric('pass', 'verify', files=len(touched))
@@ -265,9 +268,12 @@ def on_stop(payload, triggers, state):
         return
     state['blocks'] += 1
     metric('block', 'verify', n=state['blocks'])
-    print(json.dumps({'decision': 'block', 'reason': '/verify or /smoke failed on the files edited in this session — fix before reporting done '
-                      f'(attempt {state["blocks"]}/{MAX_BLOCKS}). An error that existed before this change and is out of scope: '
-                      'do not fix it silently — name it in the reply as a found issue.\n' + '\n'.join(errors)}, ensure_ascii=False))
+    reason = ('/verify or /smoke failed on the files edited in this session — fix before reporting done '
+              f'(attempt {state["blocks"]}/{MAX_BLOCKS}). An error that existed before this change and is out of scope: '
+              'do not fix it silently — name it in the reply as a found issue.\n' + '\n'.join(errors))
+    import pc_audit
+    pc_audit.log('pc_router', 'block', None, reason, sid=str(sid)[:8], check='verify')
+    print(json.dumps({'decision': 'block', 'reason': reason}, ensure_ascii=False))
     return 'block'
 
 

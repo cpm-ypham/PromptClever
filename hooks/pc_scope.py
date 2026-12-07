@@ -278,6 +278,8 @@ def main():
     reason = (f"Out of scope `{rel(scope)}` (from {'the prompt keyword ' + label if label != 'ide' else 'the IDE file'}): {lines}. "
               "Stay inside the scope; leave it only when the prompt names the other place or a result of this turn "
               "points to that exact file (open only that file). Otherwise ask the user ONE question.")
+    import pc_audit
+    pc_audit.log('pc_scope', mode, hook, reason, scope=rel(scope))
     if mode == 'warn':  # the call runs; the model sees the note
         print(pc_claude.hook_output('PreToolUse', context='Scope warning (call allowed). ' + reason))
     else:

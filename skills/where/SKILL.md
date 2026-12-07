@@ -9,8 +9,11 @@ description: Answer "where is X defined / used", "who calls this function", "whi
 PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py <term> [term …]   # forms below; several terms = ONE call
 PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py --outline <file> [text] # every block, nested, exact range (pc_blocks.py): classes / methods / functions, JS Container.method + handlers on(click, .sel), CSS sections / rules, Twig blocks, element ids, inline scripts, md headings; > 200 blocks without [text] → top level only
 PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py --show <file> <name|text> [name …] [--head N] # no block named so → each line containing the text inside its enclosing block (`>` = hit; block > 60 lines → hits ±3 lines + the block's range and how to get it whole); else the WHOLE function / method (`Class::fn`, `Class.fn`) / class / Twig block / CSS selector / md heading, numbered, with its docblock / attributes / decorators; exact bounds from `.claude/promptclever/tools/pc_blocks.py` (PHP tokenizer, Python ast, JS / CSS / HTML lexers: strings, template literals, regex literals, comments; md headings), `(regex)` only for other file types; a CSS name prints every rule whose selector has it (`.cls` ≠ `.cls-x`); <file>:<name>, or <name> alone (definition searched in config `where.show_roots`); --head N = opt-in first N lines + offset of the rest
-PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py --rebuild              # force a new project map (plugin)
+PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py --rebuild              # map merged again (plugin load(True)); normally never needed: every call refreshes it
+PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/where/scripts/where.py --rescan               # every source parsed again (plugin load(2)): slow, only when the plugin's docs ask
 ```
+
+Several terms → ONE call (`where.py a b c`): one start, map loaded once. Two CLI map queries < 3 s apart (parallel calls of one message) → the second prints one `TIP:` line first (state `.tmp/where-last.json`; hooks calling `main()` never do).
 
 | Term | Answer |
 |---|---|

@@ -474,12 +474,16 @@ def main():
     if reason and decl and DECL_MODE != 'deny':
         log_decl(hook, cmd)
         if DECL_MODE == 'warn':
+            import pc_audit
+            pc_audit.log('pc_shell', 'warn', hook, reason, check='deny_decl')
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext':
                                                      'Declaration grep (allowed, shell.deny_decl.mode warn). ' + reason}}))
         return
     if reason:
         if decl:
             log_decl(hook, cmd)
+        import pc_audit
+        pc_audit.log('pc_shell', 'deny', hook, reason)
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
                                                  'permissionDecision': 'deny',
                                                  'permissionDecisionReason': reason}}))

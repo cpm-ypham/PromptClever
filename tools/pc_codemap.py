@@ -171,24 +171,37 @@ def parse_outline(text, ext):
 
 def walk(base, max_depth=None, skip_top=()):
     """{rel_dir: [(rel, path, stat)]} with dirs deeper than max_depth folded into their ancestor."""
+    # os.scandir, not os.walk + Path.stat(): on Windows DirEntry.stat() comes with the directory listing (no extra
+    # syscall per file), ~3× faster on the freshness check every where.py / hint call runs. Same order as os.walk:
+    # files of a dir in listing order, sub-dirs sorted, depth first.
     groups = {}
-    for dirpath, dirnames, filenames in os.walk(base):
-        rel = Path(dirpath).relative_to(base).as_posix()
-        rel = '' if rel == '.' else rel
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and (rel or d not in skip_top))
+    stack = [(str(base), '')]
+    while stack:
+        dirpath, rel = stack.pop()
         key = rel
         if max_depth is not None and rel:
             parts = rel.split('/')
             if len(parts) > max_depth:
                 key = '/'.join(parts[:max_depth])
         bucket = groups.setdefault(key, [])
-        for f in filenames:
-            p = Path(dirpath) / f
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            bucket.append(((rel + '/' + f) if rel else f, p, st))
+        subdirs = []
+        try:
+            it = os.scandir(dirpath)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir():  # a link to a dir: listed as a dir, not entered (os.walk followlinks=False)
+                        if not e.is_symlink() and e.name not in SKIP_DIRS and (rel or e.name not in skip_top):
+                            subdirs.append(e.name)
+                        continue
+                    st = e.stat()
+                except OSError:
+                    continue
+                bucket.append(((rel + '/' + e.name) if rel else e.name, Path(e.path), st))
+        for d in sorted(subdirs, reverse=True):
+            stack.append((os.path.join(dirpath, d), (rel + '/' + d) if rel else d))
     return groups
 
 
@@ -295,14 +308,18 @@ class CodeMap:
             groups = {k: [it for it in v if it[0] not in opt['skip_files']] for k, v in groups.items()}
         sig = signature(groups)
         target = self.out_path(scope)
+        with_refs = scope in self.refs_scopes
+        stamp = self.fresh_stamp(scope, sig, with_refs)
+        if not force and self.fresh_stamps().get(scope) == stamp:
+            return 'fresh'  # same inputs as the last full check → no JSON parse of the map / refs files
         old = load(target)
         same_version = bool(old) and old.get('version') == self.version
-        with_refs = scope in self.refs_scopes
         meta = self.refs_meta() if with_refs else {}
         old_refs = load(self.refs_path(scope)) if with_refs else None
         refs_ok = not with_refs or bool(old_refs) and old_refs.get('version') == self.version \
             and all(old_refs.get(k) == v for k, v in meta.items())
         if same_version and refs_ok and old.get('signature') == sig and not force:
+            self.save_stamp(scope, stamp)
             return 'fresh'
         if check:
             return 'stale'
@@ -360,7 +377,40 @@ class CodeMap:
         if opt.get('files', True):
             data['files'] = files
         dump(target, data)
+        self.save_stamp(scope, self.fresh_stamp(scope, sig, with_refs))
         return 'built'
+
+    def stamp_path(self):
+        return self.root / '.tmp' / 'codemap-fresh.json'
+
+    def fresh_stamp(self, scope, sig, with_refs):
+        """What a fresh scope depends on: version, tree signature, refs meta, size + mtime_ns of its map and refs file.
+        Equal to the stamp saved by the last full check → still fresh (a hand-edited / rewritten output changes its stat)."""
+        def stat_of(p):
+            try:
+                st = p.stat()
+                return [st.st_size, st.st_mtime_ns]
+            except OSError:
+                return None
+        return [self.version, sig, self.refs_meta() if with_refs else {}, stat_of(self.out_path(scope)),
+                stat_of(self.refs_path(scope)) if with_refs else None]
+
+    def fresh_stamps(self):
+        if not hasattr(self, '_stamps'):
+            self._stamps = load(self.stamp_path()) or {}
+        return self._stamps
+
+    def save_stamp(self, scope, stamp):
+        stamps = self.fresh_stamps()
+        if stamps.get(scope) == stamp:
+            return
+        stamps[scope] = stamp
+        try:
+            p = self.stamp_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(stamps, separators=(',', ':')), encoding='utf-8')
+        except OSError:
+            pass
 
     def vendor_dirs(self):
         v = self.root / self.vendor if self.vendor else None

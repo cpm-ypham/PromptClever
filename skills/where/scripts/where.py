@@ -16,7 +16,8 @@ readers / writers, models, system classes, routes, config / language keys, v1 po
                                                  # <file>:<name> or <name> alone (definition searched in config where.show_roots);
                                                  # whole block: exact parser bounds (pc_blocks.py); --head N = first N lines;
                                                  # no block named so → text: every line containing it, inside its enclosing block (> marks the hit)
-  python .claude/promptclever/skills/where/scripts/where.py --rebuild         # force a new project map (plugin)
+  python .claude/promptclever/skills/where/scripts/where.py --rebuild         # map merged again (plugin load(True)); normally never needed
+  python .claude/promptclever/skills/where/scripts/where.py --rescan          # every source parsed again (plugin load(2)): slow, only when the plugin asks
   python .claude/promptclever/skills/where/scripts/where.py --<command> …     # plugin commands (e.g. --unused [module], --v1 [prefix], --flow <route>, --registry)
 
 Project plugin = config where.plugin of .claude/promptclever.json (a .py; see where_core.py for the other keys), every
@@ -28,8 +29,10 @@ name with `/` gets no text pass). e.g. .claude/tools/where/where_project.py.
 
 import contextlib
 import io
+import json
 import re
 import sys
+import time
 
 import where_core as C  # noqa: E402
 from where_core import (
@@ -41,6 +44,7 @@ from where_text import (
 from where_text import _Tee  # noqa: F401
 
 P = C.plugin()
+BATCH_S = 3  # two CLI map queries this close = parallel tool calls of one message (a dependent call comes later)
 
 
 def answer_capped(idx, term, all_n):
@@ -68,7 +72,7 @@ def answer_capped(idx, term, all_n):
           f'--all --all = every file ({len(files)})')
 
 
-def main():
+def main(tip=False):
     with contextlib.suppress(Exception):  # Vietnamese text on a cp1252 console without PYTHONIOENCODING
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     C.FULL = '--full' in sys.argv
@@ -107,8 +111,8 @@ def main():
             rest = rest[:k] + rest[k + 2:]
         show(rest, head)
         return
-    idx = C.load('--rebuild' in args)
-    if args[0] == '--rebuild':
+    idx = C.load(2 if '--rescan' in args else '--rebuild' in args)
+    if args[0] in ('--rebuild', '--rescan'):
         return
     if args[0].startswith('--'):
         if not (hasattr(P, 'command') and P.command(idx, args)):
@@ -117,6 +121,8 @@ def main():
         return
     if hasattr(P, 'merge_args'):
         args = P.merge_args(args)
+    if tip:
+        batch_tip(args)
     for n, term in enumerate(args):  # several terms → one call, index loaded once
         if n:
             print()
@@ -160,5 +166,23 @@ def answer(idx, term):
     print(f'nothing named {term}.' + (' Close: ' + ', '.join(near) if near else ''))
 
 
+def batch_tip(terms):
+    """CLI only (hooks import main()): another map query < BATCH_S s ago = parallel calls of one message → one line
+    asking for ONE call with every term (map loaded once). State: .tmp/where-last.json."""
+    f = C.ROOT / '.tmp' / 'where-last.json'
+    now = time.time()
+    try:
+        last = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        last = {}
+    with contextlib.suppress(OSError):
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps({'t': now, 'terms': terms}, ensure_ascii=False), encoding='utf-8')
+    gap = now - last.get('t', 0)
+    if 0 <= gap < BATCH_S:
+        print(f"TIP: where.py ran {gap:.1f}s ago ({' '.join(last.get('terms', []))}): put every term in ONE call "
+              f"(where.py a b c): one start, map loaded once\n")
+
+
 if __name__ == '__main__':
-    main()
+    main(tip=True)

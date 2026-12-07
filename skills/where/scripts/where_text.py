@@ -29,7 +29,7 @@ def rg_hits(term, rx):
         rel, line, text = (row.split(':', 2) + ['', ''])[:3]
         if line.isdigit() and C.is_source(rel):
             hits.setdefault(rel, []).append((int(line), text))
-    return hits
+    return dict(sorted(hits.items()))  # rg is multi-threaded: file order varies per run → cut lists would differ
 
 
 def text_sources():
@@ -182,18 +182,21 @@ def scan_text(term, whole=False, bare=None, labels=None):
         total = sum(len(h) for _, h in uses)
     # enclosing blocks only for the files the caller prints (ranked first): parsing every hit file costs ~4 ms each
     todo = {rel for rel, _ in (uses if labels is None else uses[:labels]) if not (bare and bare(rel))}
-    php = code_blocks.parse_many([ROOT / r for r in todo if r.endswith('.php')])  # one PHP process for every file
-    out = []
-    for rel, lines in uses:
-        if rel not in todo:
-            out.append((rel, [(i, '') for i in lines]))
-            continue
+    lab = enclosing_labels([(rel, lines) for rel, lines in uses if rel in todo])
+    return defs, [(rel, lab[rel] if rel in todo else [(i, '') for i in lines]) for rel, lines in uses], total
+
+
+def enclosing_labels(files):
+    """[(rel, [line …])] → {rel: [(line, innermost enclosing block label | '')]}: exact ranges, one PHP process for every .php."""
+    php = code_blocks.parse_many([ROOT / r for r, _ in files if r.endswith('.php')])
+    out = {}
+    for rel, lines in files:
         p = ROOT / rel
         blocks = php.get(str(p), False) if rel.endswith('.php') else False
-        if blocks is False:  # innermost block around each hit (exact ranges)
+        if blocks is False:
             blocks = file_blocks(p)[1]
-        out.append((rel, [(i, label(b, p)[:60] if b else '') for i in lines for b in [code_blocks.enclosing(blocks, i)]]))
-    return defs, out, total
+        out[rel] = [(i, label(b, p)[:60] if b else '') for i in lines for b in [code_blocks.enclosing(blocks, i)]]
+    return out
 
 
 def print_hidden(term):
@@ -215,7 +218,7 @@ def show_and(terms):
     per, files, steps, dropped_all = [], None, [], None
     for t in terms:
         before = dict(HIDDEN)
-        defs, uses, _ = scan_text(t)
+        defs, uses, _ = scan_text(t, labels=0)  # blocks later, only for the printed files
         hits = {rel: list(h) for rel, h in uses}
         for d in defs:
             rel, rest = d.split(':', 1)
@@ -226,6 +229,12 @@ def show_and(terms):
         dropped_all = dropped_now if dropped_all is None else dropped_all & dropped_now
         steps.append(f'{t} {len(files)}')
     rank = sorted(files, key=lambda r: (-sum(len(p[r]) for p in per), r))  # ties by path: set order varied per run
+    shown = rank[:C.TEXT_FILES]
+    lab = enclosing_labels([(rel, sorted({i for p in per for i, b in p[rel] if b != 'definition'})) for rel in shown])
+    for p in per:
+        for rel in shown:
+            m = dict(lab[rel])
+            p[rel] = [(i, b if b == 'definition' else m[i]) for i, b in p[rel]]
     print(f"AND {' + '.join(terms)}{f' (under {C.IN})' if C.IN else ''}: files after each term: {' → '.join(steps)}")
     if not rank:
         print('  no file holds every term: the step where the count fell to 0 names the term to change or drop')
