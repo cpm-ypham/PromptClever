@@ -18,6 +18,7 @@ layout (none of it is a stable public API) is fixed here once. Stdlib only, chea
                                          parsed rows (dicts) of a transcript; bad / half-written lines skipped;
                                          types = row types kept (a line without '"type":"<t>"' is skipped unparsed);
                                          tail_bytes = only the last N bytes (first partial line dropped)
+  is_prompt(row)                         True for a user row the person typed (not tool result / meta / subagent / notice)
   read_payload()                         hook payload from stdin (UTF-8 bytes: the Windows pipe default is cp1252)
   hook_output(event, deny=None, context=None, ask=None)
                                          JSON text a hook prints: deny / ask = permissionDecision + reason
@@ -117,6 +118,21 @@ def read_rows(path, types=None, tail_bytes=None):
         if isinstance(row, dict) and (not types or row.get('type') in types):
             rows.append(row)
     return rows
+
+
+PROMPT_SKIP = ('<task-notification>', '<local-command')  # user rows that belong to the running turn
+
+
+def is_prompt(row):
+    """True for a user row the person typed (not a tool result, meta row, subagent row or task notice)."""
+    if row.get('type') != 'user' or row.get('isMeta') or row.get('isSidechain'):
+        return False
+    content = (row.get('message') or {}).get('content')
+    if isinstance(content, list):
+        if any(isinstance(c, dict) and c.get('type') == 'tool_result' for c in content):
+            return False
+        content = ' '.join(c.get('text', '') for c in content if isinstance(c, dict))
+    return isinstance(content, str) and not content.lstrip().startswith(PROMPT_SKIP)
 
 
 def read_payload():

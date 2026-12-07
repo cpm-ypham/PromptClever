@@ -22,6 +22,28 @@ Optional: [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg` on PATH) makes 
 (~0.1–0.2 s per query on a ~1,700-file project); without it the same scan runs in Python, same output.
 Install: Windows `winget install BurntSushi.ripgrep.MSVC` · macOS `brew install ripgrep` · Debian / Ubuntu `apt install ripgrep`.
 
+## Quick start
+
+```
+git clone https://github.com/cpm-ypham/promptclever.git .claude/promptclever   # in your project root
+python .claude/promptclever/tools/pc_setup.py              # dry run: what it would add (nothing written)
+python .claude/promptclever/tools/pc_setup.py --install    # apply (backup first; --rollback undoes it)
+```
+
+Then start a new Claude Code session. Guards start in their safe mode (notes, logs); turn one to `deny` in
+`.claude/promptclever.json` only after its log shows it helps on your project.
+
+## Docs
+
+| read | for |
+|---|---|
+| this README | what it is, install, privacy, daily use |
+| `hooks/README.md` | every hook at a glance (event, effect, default, config), then the full reference |
+| `tools/README.md` | options and output of every tool |
+| `tests/README.md` | fixture tests, latency budgets |
+| `MEASUREMENTS.md` | the numbers behind the defaults: hook latency per prompt, replays, removed features |
+| `CHANGELOG.md` | what changed and when |
+
 ## Privacy and risks (read before installing)
 
 - **`tools/pc_prompt/` is experimental and not installed by default.** It patches Claude Code's own extension files

@@ -1,0 +1,31 @@
+# Changelog
+
+Numbers behind each decision: `MEASUREMENTS.md`.
+
+## 2026-12-07
+
+- **Docs**: README starts with Quick start and a map of the docs; `hooks/README.md` opens with a table of every hook
+  (event, effect, default, config); numbers moved to `MEASUREMENTS.md`, history to this file.
+- **Latency**: `tools/pc_hooktime.py` reports hook time per hook, per tool call and per prompt from the `durationMs`
+  Claude Code records.
+- **Generic core**: the reference project's names, table prefix and paths removed from code and docs; English output
+  for `pc_costbench.py`, token `history.py`, `pc_reminder.py`; explicit imports instead of `from … import *` in the
+  `/where` scripts; pyflakes clean, run in CI.
+- **Risk notices**: README "Privacy and risks"; `pc_prompt/install.js` needs `--accept-risks`; the usage API call of
+  `pc_tokens.py` is off unless `tokens.usage_api: true`.
+- **Safer defaults**: `pc_setup.py --auto` (plugin SessionStart) only reports, writes only with
+  `setup.auto_write: true`; `shell.deny_decl` defaults to `warn` (every hit logged to `.tmp/shell.log`); the HTTP
+  `/where` route of `pc_prompt/suggest_server.py` removed.
+- **Install safety**: backup before write, `--rollback`, preflight (JSON parses, targets writable), integrity check
+  after the write; `pc_scope.py` gets a `warn` mode; `tools/pc_claude.py` is the only reader of Claude Code's files;
+  fixture tests + latency per hook (`tests/run.py`), CI on Linux / macOS / Windows.
+- Auto `/clear` off (`AUTO_CLEAR = False`); the "/clear NOW" warning stays.
+
+## 2026-12-06
+
+- First public version: core hooks (skill router, call budget, shell guard, script-edit hint, `/verify` on Stop,
+  turn tokens, handoff, reminders, scope guard), self-measure tools, generic skills, plugin skeleton, `install/` files.
+
+## 2026-12-03
+
+- Removed `pc_what.py` (prompt suggestions on UserPromptSubmit): 7 of 103 suggestions followed.
