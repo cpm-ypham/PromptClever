@@ -1,0 +1,36 @@
+'use strict';
+// Install / update the extension (copy, no vsce) into the extensions folder of every editor (VS Code, Antigravity,
+// Cursor …) that has Claude Code installed; none -> ~/.vscode/extensions. Then: Developer: Reload Window.
+// node install.js [--uninstall]
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const pkg = require('./package.json');
+const { editorRoots, claudeDirs } = require('./claude-patch');
+const prefix = `${pkg.publisher}.${pkg.name}-`;
+const FILES = ['package.json', 'extension.js', 'translate.js', 'inject.js', 'claude-patch.js', 'suggest_server.py', 'README.md'];
+let roots = editorRoots().filter((r) => claudeDirs([r]).length);
+if (!roots.length) roots = [path.join(os.homedir(), '.vscode', 'extensions')];
+
+for (const root of editorRoots()) {
+    for (const d of fs.readdirSync(root)) {
+        // + the id before the publisher became `promptclever` (2026-12-05), so an update never leaves two copies running
+        if (d.startsWith(prefix) || d.startsWith(`ftrackv2.${pkg.name}-`)) { fs.rmSync(path.join(root, d), { recursive: true, force: true }); console.log('removed', path.join(root, d)); }
+    }
+}
+if (process.argv.includes('--uninstall')) {
+    for (const r of require('./claude-patch').patchAll({ undo: true })) console.log(r.dir, r.error || (r.changed ? 'unpatched' : 'clean'));
+    process.exit(0);
+}
+const dests = roots.map((root) => path.join(root, prefix + pkg.version));
+for (const dest of dests) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const f of FILES) fs.copyFileSync(path.join(__dirname, f), path.join(dest, f));
+    // The repo folder: the extension patches from its translate.js / inject.js and re-patches when they are saved.
+    fs.writeFileSync(path.join(dest, 'source.json'), JSON.stringify({ dir: __dirname }) + '\n');
+}
+// Patch Claude Code now: left to extension.js on start, the panel would load the old block first (2 reloads needed).
+for (const r of require(path.join(dests[0], 'claude-patch')).patchAll()) console.log(r.dir, r.error ? 'ERROR ' + r.error : r.changed ? 'patched' : 'up to date');
+for (const dest of dests) console.log('installed', dest);
+console.log('→ each editor: Developer: Reload Window');

@@ -1,0 +1,195 @@
+# PromptClever
+
+Guards every step of the Claude Code agent loop, and turns every correction into a rule that stays.
+
+Most Claude Code setups are prompts: rules the model may or may not remember. PromptClever moves what must happen into
+hooks that the harness runs, and measures whether they help:
+
+- **Before a call**: shell guard (broken heredocs / here-strings that hang, searches of files that have an index),
+  script-edit hint (inline `sed -i` / `python -c` edits of source files).
+- **After a call**: call budget (serial read-only calls, re-reads, split edits, grep-then-read-range, with the $ they cost),
+  skill router (nudges the right skill from the file touched).
+- **On Stop**: runs the project's verify step (blocks at most 2×), tokens and API $ of the turn and of the 5 h / weekly
+  quota windows, auto `/clear` when restarting is cheaper.
+- **On a prompt**: due reminders to re-measure a shipped change; the prompt log of the skill router.
+- **Across sessions**: handoff written on Stop / PreCompact and injected after `/clear` / compaction, keeping the
+  user's directives of the session.
+- **Self-measure on past transcripts**: token cost, search calls, rules loaded, wasted calls,
+  stale memory, hook timing before / after a change.
+
+Python 3 standard library only; every hook runs as `python -S` (no `site`, ~20 ms saved per call).
+Optional: [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg` on PATH) makes the text pass of `/where` faster
+(~0.1–0.2 s per query on a ~1,700-file project); without it the same scan runs in Python, same output.
+Install: Windows `winget install BurntSushi.ripgrep.MSVC` · macOS `brew install ripgrep` · Debian / Ubuntu `apt install ripgrep`.
+
+## Installation and usage (English)
+
+### Requirements
+
+- Claude Code (CLI or the VS Code extension), Python 3 on `PATH` as `python`, git.
+- Optional: `rg` (faster `/where`), Node.js (only for the VS Code extensions `tools/pc_prompt/`, `tools/pc_autoclear/`).
+
+### Install
+
+Run every command from the project root.
+
+```
+git clone https://github.com/cpm-ypham/promptclever.git .claude/promptclever
+python .claude/promptclever/tools/pc_setup.py            # dry run: lists what it would create / add
+python .claude/promptclever/tools/pc_setup.py --install  # apply
+```
+
+`--install` puts in place: `.claude/promptclever.json` (config), `.claude/pc_prompt.json`, the hook runners
+`.claude/hooks/promptclever-*.py`, the hooks in `.claude/settings.json` (plus a status line when the project has none),
+`/.tmp/` in `.gitignore`, and the skills in `.claude/skills/`. Existing values and project files are never overwritten.
+Start a new Claude Code session: hooks load only at session start.
+
+As a plugin: `.claude-plugin/plugin.json` + `hooks/hooks.json` run `tools/pc_setup.py --auto` at every session start,
+which does the same as `--install` silently (one line only when something changed).
+
+### Check, update, repair
+
+```
+python .claude/promptclever/tools/pc_setup.py --check     # exit 1 when something is missing or stale
+git -C .claude/promptclever pull                          # update the core
+python .claude/promptclever/tools/pc_setup.py --install   # then refresh the copies and add new hooks
+python .claude/promptclever/tools/pc_hooktest.py          # run every hook on fixtures: time, output, problems
+```
+
+### Configure
+
+`.claude/promptclever.json` holds the project values; its `_doc` key explains each one: skills not copied
+(`skills.exclude`), nested git repos (`repos`), the project checks of `/verify` (`verify.plugin`), the project map of
+`/where` (`where.plugin`), defaults of `/learn`. Read by `tools/pc_config.py`; keys you leave out keep their default.
+Project data (`.claude/rules.json`, `.claude/reminders.json`, `.claude/skills/triggers.json`) is created by the tools that
+write it; you do not need to create it.
+
+### Daily use
+
+- **Hooks** run on their own; their hints explain themselves. Detail: `hooks/README.md`.
+- **Skills** (type in Claude Code): `/verify` before reporting a change as done · `/where <term>` where a name / table /
+  route is used · `/learn` turn a correction into a checked rule · `/token` cost report · `/tool` tool usage ·
+  `/skill-report` how well the skill router works · `/clean-tmp` clean `.tmp/`.
+- **Tools** (`tools/`, options with `--help` or `tools/README.md`): `pc_blocks.py <file> [name]` exact code blocks ·
+  `pc_handoff.py` session handoff · `pc_costbench.py`, `pc_waste.py`, `pc_grepbench.py`, `pc_rulesload.py`,
+  `pc_memcheck.py` self-measure on past transcripts · `pc_hooktest.py --save` before editing a hook, run again after.
+- **VS Code extensions** (optional): `node .claude/promptclever/tools/pc_prompt/install.js` (Vietnamese prompt → English),
+  then "Developer: Reload Window"; `tools/pc_autoclear/` auto `/clear` (see its folder).
+
+### Uninstall
+
+Remove the PromptClever hooks from `.claude/settings.json` (commands containing `promptclever`), then delete
+`.claude/promptclever/`, `.claude/hooks/promptclever-*.py`, `.claude/promptclever.json`, `.claude/pc_prompt.json` and the
+skill copies in `.claude/skills/`.
+
+## Cài đặt và sử dụng (Tiếng Việt)
+
+### Yêu cầu
+
+- Claude Code (CLI hoặc extension VS Code), Python 3 gọi được bằng lệnh `python`, git.
+- Không bắt buộc: `rg` (giúp `/where` nhanh hơn), Node.js (chỉ cần cho các extension VS Code trong `tools/pc_prompt/`,
+  `tools/pc_autoclear/`).
+
+### Cài đặt
+
+Chạy mọi lệnh tại thư mục gốc của dự án.
+
+```
+git clone https://github.com/cpm-ypham/promptclever.git .claude/promptclever
+python .claude/promptclever/tools/pc_setup.py            # chạy thử: liệt kê những gì sẽ tạo / thêm
+python .claude/promptclever/tools/pc_setup.py --install  # cài thật
+```
+
+`--install` đặt vào dự án: `.claude/promptclever.json` (cấu hình), `.claude/pc_prompt.json`, các hook runner
+`.claude/hooks/promptclever-*.py`, các hook trong `.claude/settings.json` (thêm status line nếu dự án chưa có),
+`/.tmp/` trong `.gitignore` và các skill trong `.claude/skills/`. Giá trị đã có và file của dự án không bao giờ bị ghi đè.
+Mở phiên Claude Code mới: hook chỉ được nạp khi bắt đầu phiên.
+
+Dạng plugin: `.claude-plugin/plugin.json` + `hooks/hooks.json` chạy `tools/pc_setup.py --auto` mỗi khi bắt đầu phiên,
+làm giống `--install` nhưng không in gì (chỉ một dòng khi có thay đổi).
+
+### Kiểm tra, cập nhật, sửa lỗi cài đặt
+
+```
+python .claude/promptclever/tools/pc_setup.py --check     # exit 1 khi thiếu hoặc lỗi thời
+git -C .claude/promptclever pull                          # cập nhật core
+python .claude/promptclever/tools/pc_setup.py --install   # rồi làm mới các bản sao và thêm hook mới
+python .claude/promptclever/tools/pc_hooktest.py          # chạy thử mọi hook: thời gian, output, lỗi
+```
+
+### Cấu hình
+
+`.claude/promptclever.json` chứa các giá trị riêng của dự án; khoá `_doc` giải thích từng mục: skill không chép
+(`skills.exclude`), các git repo lồng (`repos`), phần kiểm tra riêng của `/verify` (`verify.plugin`), bản đồ dự án của
+`/where` (`where.plugin`), mặc định của `/learn`. Do `tools/pc_config.py` đọc; khoá bỏ trống thì dùng mặc định.
+Dữ liệu dự án (`.claude/rules.json`, `.claude/reminders.json`, `.claude/skills/triggers.json`) do chính tool ghi nó tạo ra,
+không cần tạo tay.
+
+### Sử dụng hằng ngày
+
+- **Hook** tự chạy; gợi ý của hook tự giải thích. Chi tiết: `hooks/README.md`.
+- **Skill** (gõ trong Claude Code): `/verify` trước khi báo xong một thay đổi · `/where <từ>` tên / bảng / route được dùng ở đâu ·
+  `/learn` biến một lần sửa sai thành rule được kiểm tra · `/token` báo cáo chi phí · `/tool` thống kê tool ·
+  `/skill-report` skill router hoạt động thế nào · `/clean-tmp` dọn `.tmp/`.
+- **Tool** (`tools/`, tuỳ chọn xem `--help` hoặc `tools/README.md`): `pc_blocks.py <file> [tên]` lấy đúng khối code ·
+  `pc_handoff.py` bàn giao phiên · `pc_costbench.py`, `pc_waste.py`, `pc_grepbench.py`, `pc_rulesload.py`,
+  `pc_memcheck.py` tự đo trên transcript cũ · `pc_hooktest.py --save` trước khi sửa hook, chạy lại sau khi sửa.
+- **Extension VS Code** (không bắt buộc): `node .claude/promptclever/tools/pc_prompt/install.js` (prompt tiếng Việt → tiếng Anh),
+  rồi "Developer: Reload Window"; `tools/pc_autoclear/` tự `/clear` (xem thư mục của nó).
+
+### Gỡ cài đặt
+
+Xoá các hook PromptClever trong `.claude/settings.json` (lệnh có chứa `promptclever`), rồi xoá `.claude/promptclever/`,
+`.claude/hooks/promptclever-*.py`, `.claude/promptclever.json`, `.claude/pc_prompt.json` và các bản sao skill trong
+`.claude/skills/`.
+
+## Layout
+
+```
+.claude-plugin/plugin.json   plugin manifest (skeleton)
+hooks/                       hook scripts + README.md (what each does, how it was measured)
+tools/                       self-measure and support tools + README.md (options, output)
+skills/<name>/               generic skills (SKILL.md + scripts/): the source; tools/pc_skills.py copies each SKILL.md
+                             into the project's .claude/skills/<name>/ (SessionStart --sync), where Claude Code finds skills
+install/<path>              every file PromptClever needs outside the core, at its project path (.claude/promptclever.json,
+                             .claude/pc_prompt.json, .claude/hooks/promptclever-*.py): only what the core owns
+                             first (its code, the schema of its config); tools/pc_setup.py puts them in place (json:
+                             missing keys only; code: marked copy, updated). Project data written while working
+                             (rules.json by /learn, reminders.json, skills/triggers.json) is never shipped: the core
+                             runs without it and the writer creates it
+tools/pc_autoclear/      VS Code extension: auto /clear in the same panel
+tools/pc_prompt/         VS Code extension + CLI: Vietnamese prompt → English (Google, 0 AI token), reply → Vietnamese
+```
+
+## Naming
+
+Every entry directly under `hooks/` and `tools/` (file or folder, except `README.md` and the plugin's `hooks/hooks.json`, a fixed name) is named `pc_<snake_case>`
+(`pc_router.py`, `pc_handoff.py`, `pc_reminder.py`, `pc_autoclear/`): the prefix tells PromptClever apart
+from a project's own hooks / tools, and one style for all keeps every script importable (a `-` cannot be imported).
+VS Code extension ids (`local.claude-autoclear`) are not file names and keep their id.
+
+The project's `verify` step warns (`pc-naming`) on a changed entry that does not match `pc_[a-z0-9_]+`.
+
+## Status
+
+Extracted from a real project (a PHP MVC app); the project still wires the hooks in its own
+`.claude/settings.json` (`python -S "$CLAUDE_PROJECT_DIR/.claude/promptclever/hooks/<file>"`), and the project-specific parts
+(code index, page checks, framework skills, rules) stay in that project's `.claude/` as an adapter.
+
+Install: as a plugin, `hooks/hooks.json` runs `tools/pc_setup.py --auto` at every SessionStart, which copies the core
+into the project's `.claude/promptclever`, puts the files of `install/` at the same project paths (config files: only
+missing keys added; code files: a marked copy, refreshed when the core changes, a project file without the marker never
+overwritten), adds the missing hooks to `.claude/settings.json`, `/.tmp/` to `.gitignore`, and the skill copies. Without the plugin: clone into `.claude/promptclever`,
+then `python .claude/promptclever/tools/pc_setup.py --install` once. The hooks load from the next session.
+Known: an installed plugin also lists its `skills/` (namespaced `promptclever:<name>`) next to the project copies.
+
+Before a public release:
+
+1. Move project-specific values into one config file (`promptclever.json`): skill / verify script paths of
+   `pc_router.py`, the schema-dump list of `pc_shell.py`, the transcript folder of `pc_rulesload.py`,
+   the language of user-facing messages.
+2. Done: `hooks/hooks.json` (setup only; the other hooks run from settings.json, no double run), root from `CLAUDE_PROJECT_DIR` in `pc_setup.py`.
+3. Ship the generic skills under `skills/` (done: `skill-report`, `token`, `tool`, `clean-tmp`, `learn`, `verify` with
+   its project plugin from `.claude/promptclever.json` `verify.plugin`; next: the core of `where`), installed by
+   `tools/pc_skills.py` (wired as a SessionStart hook: `--sync`). Project values of the moved skills: `tools/pc_config.py`.
+4. Tests (`tools/pc_hooktest.py` fixtures without a real transcript), license, English-only messages.

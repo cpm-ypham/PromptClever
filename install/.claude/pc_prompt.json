@@ -1,0 +1,5 @@
+{
+  "_doc": "Config of the prompt box (tools/pc_prompt/suggest_server.py): providers = project modules (.py) that answer a name, scopes = {first word of a prompt: folder} for step mode. Missing keys are added by tools/pc_setup.py, values are never changed.",
+  "providers": [],
+  "scopes": {}
+}

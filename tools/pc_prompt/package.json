@@ -1,0 +1,53 @@
+{
+  "name": "prompt-translate",
+  "displayName": "Prompt Translate (VI → EN)",
+  "description": "Translate Vietnamese prompts to English (Google Translate, no AI tokens), keeping code, paths and identifiers.",
+  "version": "0.1.0",
+  "publisher": "promptclever",
+  "private": true,
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "promptTranslate.input", "title": "Dịch prompt VI → EN (nhập → clipboard)", "category": "Prompt Translate" },
+      { "command": "promptTranslate.clipboard", "title": "Dịch clipboard VI → EN", "category": "Prompt Translate" },
+      { "command": "promptTranslate.selection", "title": "Dịch vùng chọn VI → EN", "category": "Prompt Translate" },
+      { "command": "promptTranslate.inPrompt", "title": "Dịch ô prompt Claude VI → EN (tại chỗ)", "category": "Prompt Translate" },
+      { "command": "promptTranslate.patchClaude", "title": "Gắn ô dịch vào Claude Code", "category": "Prompt Translate" },
+      { "command": "promptTranslate.unpatchClaude", "title": "Gỡ ô dịch khỏi Claude Code", "category": "Prompt Translate" }
+    ],
+    "keybindings": [
+      { "command": "promptTranslate.input", "key": "ctrl+alt+t" },
+      { "command": "promptTranslate.clipboard", "key": "ctrl+alt+shift+t" },
+      { "command": "promptTranslate.selection", "key": "ctrl+alt+t", "when": "editorTextFocus && editorHasSelection" },
+      { "command": "promptTranslate.inPrompt", "key": "ctrl+alt+t", "when": "(activeWebviewPanelId == 'claudeVSCodePanel' || claude-vscode.sideBarActive) && !editorTextFocus && !terminalFocus" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "promptTranslate.selection", "when": "editorHasSelection", "group": "9_cutcopypaste@99" }
+      ]
+    },
+    "configuration": {
+      "title": "Prompt Translate",
+      "properties": {
+        "promptTranslate.patchClaude": {
+          "type": "boolean", "default": true,
+          "description": "Inject the VI → EN box above the Claude Code prompt (patches its webview/index.js + webview CSP; re-applied after Claude Code updates)."
+        },
+        "promptTranslate.suggest": {
+          "type": "boolean", "default": true,
+          "description": "Run the workspace search server (suggest_server.py, 127.0.0.1) that fills the Suggest context box of the Claude panel."
+        },
+        "promptTranslate.python": {
+          "type": "string", "default": "",
+          "description": "Python used for the suggest server (empty: python on Windows, python3 elsewhere)."
+        },
+        "promptTranslate.maskCode": {
+          "type": "boolean", "default": true,
+          "description": "Keep code, paths, identifiers, --flags untranslated."
+        }
+      }
+    }
+  }
+}

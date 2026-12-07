@@ -1,0 +1,124 @@
+# Prompt Translate (VI → EN)
+
+VS Code extension (also Antigravity, Cursor, Windsurf and other VS Code forks): translate a Vietnamese prompt to English before sending it to Claude Code.
+Script + Google Translate only (free endpoint, no key, no AI tokens). No dependencies, no build step.
+
+## Install / update
+
+```
+node .claude/promptclever/tools/pc_prompt/install.js      # copy into every editor with Claude Code + patch Claude Code's panel, then "Developer: Reload Window" (once per editor)
+node .claude/promptclever/tools/pc_prompt/install.js --uninstall
+```
+
+`install.js` copies the extension into each editor's `extensions` folder that holds Claude Code (none → `~/.vscode/extensions`).
+`install.js` also writes `source.json` (this folder) into the installed copy: the extension then patches from this folder's
+`translate.js` / `inject.js` and re-patches on each save of them (status bar "đã vá bản mới"), so `install.js` is needed only
+for `extension.js` / `claude-patch.js` / `package.json` changes. The patch also adds `?v=<load time>` to the panel's URL of
+`webview/index.js` (older Claude Code: its `<script src>`; 2.1.3xx+: the `asWebviewUri` of `getHtmlForWebview`, shared by the
+`modulepreload` link and the script added on load): every newly opened Claude panel (new tab, new window, Reload Window) loads
+the latest patch, never a cached one; a panel already open keeps its code. Neither anchor found → `claude-patch.js` prints `WARN`.
+`__PT_BUILD__` in `inject.js` is replaced by its file time (HH:MM:SS) when patched: print it in the panel to see which build runs.
+
+## VI box inside the Claude Code panel (main use)
+
+A textarea sits right above the Claude Code prompt. Type Vietnamese; 0.3 s after the last keystroke the English translation
+replaces the prompt content. Speed: a Google request takes 0.4–1.3 s (median ~0.9 s, measured 2026-12-03), so only lines not
+translated before are sent (per-line cache), a new keystroke aborts the running request, and focusing the box pre-opens the connection. `Enter` = **send**, only once the translation of the box's current text has arrived (status ✓): fill the prompt with it + submit (Claude's own `<form onSubmit>` via `requestSubmit()`; no form → a synthetic Enter) + once the send is confirmed (Claude's prompt emptied within 1 s) the VI box ("Prompt") and the context box ("Suggest context", even when typed by hand) are emptied, focus stays in the VI box for the next prompt; a prompt not emptied 1 s after the single submit shows "chưa gửi được" and both boxes keep their text (Enter is ignored during that 1 s check; text typed in it is never cleared). No translation yet (still typing, request running) → the translation starts now (if not running), the status shows "⏳ chờ bản dịch, xong sẽ tự gửi" and it is **sent by itself** when it arrives (no second Enter); an edit of the box, Esc, the switch or a translation error cancels that auto-send; empty VI box + Enter does nothing. Vietnamese IME (Telex / Unikey / EVKey): Enter while composing waits for
+`compositionend` (300 ms fallback) before that check; input within 600 ms after a send is ignored (no second send). `Shift+Enter` = new line, `Esc` = clear the VI box.
+`Ctrl+Z` in the prompt undoes a replacement. @-mention chips in the prompt are replaced too.
+
+**Layout** (above Claude's input, `z-index` over its background layer): "Prompt" label + Dịch / Suggest switches (right) /
+VI box (grows to 150px) / "Suggest context" box (2 lines, grows to 100px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused). Line breaks
+of the box reach the prompt as Shift+Enter breaks (`insertLineBreak`), never joined lines.
+
+**Suggest on / off** (switch right of Dịch, `localStorage` key `pt-suggest`, default Off): On appends the suggestion (kept in a hidden "Suggest context" box, not shown: the text is already in "Final prompt")
+so **Final prompt = Prompt (translated) + line break + Suggest context**; Off leaves the
+prompt with the translation only. The box is filled automatically (0.3 s after the last keystroke, from the VI box text, in
+parallel with the translation) by the local suggest server; typing in it makes it manual (no auto fill, the prompt follows the
+edit), emptying it makes it automatic again; a send empties it. Enter while a suggestion is running waits for it
+("⏳ chờ gợi ý, xong sẽ tự gửi") then sends.
+
+**Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): `extension.js` starts one per VS Code window on
+`127.0.0.1:<port>` (port = hash of the workspace path, 41000–48999), passes the port to the panel as `pts=` in the query of its
+`webview/index.js` URL (computed by the patched `getHtmlForWebview` inside Claude Code itself, same formula, so a panel restored
+before this extension activated has it too; no workspace folder → none, the box says so), restarts it when gone (check every minute; the same workspace in 2 windows
+shares one), and the server exits when its stdin closes (extension host gone). Settings: `promptTranslate.suggest` (default true),
+`promptTranslate.python` (default `python` / `python3`). Security: binds 127.0.0.1 only, `Host` must be `127.0.0.1|localhost:<port>`
+(DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); read-only.
+Index: files from `git ls-files -co --exclude-standard` per repo (nested repos / submodules included; no git → walk), skipping
+`vendor`, `node_modules`, `dist`, `build`, `cache`, `storage`, `.tmp`…; definitions (function / class / def / const …) of code files
+≤ 400 KB by one regex; first build ~0.5 s warm (ftrackv2: 2 451 files, 5 322 names), re-listed in the background after 20 s,
+only changed files re-parsed; a query takes 1–5 ms. Lookup = exact names only (prose → file ranking lost to simpler baselines,
+measured 2026-12-01): paths / file names / route-like `a/b` (file, stem or folder), code-shaped identifiers (snake_case,
+camelCase, `$var`, `name(`, `a->b->fn` / `A::fn` — only the last segment is looked up, earlier ones rank definitions in
+matching paths first), anything in backticks or a one-word quote (quoted prose: its code-shaped names only); ≤ 4 hits per name,
+≤ 10 names. Error / trace locations first (≤ 3, prompt order): `x.php on line 40`, `x.php(40)`, `File "x.py", line 40`,
+`x.js:40` naming exactly one workspace file → term `path:line` (generic line: the nearest definition above it); quoted words
+on such a line are skipped (an error message quotes values, not names). **Step mode** (first word of the prompt = a keyword of `.claude/pc_prompt.json` `"scopes": {word: folder}`, colon optional, and / or `|` segments `{scope} {route|file} | {task} | {expect} | {test}`): ≤ 5 lines, no header, one step per line (no step numbers), only the detected ones — `scope: <folder>`, `file: <the context lines below joined with ' · ', file lines first>`, `task:` / `expect:` (segments 2, 3; the usual case, typed without `|`: the English text (Vietnamese until it arrives) minus the scope word, names, identifiers and test data, cut at the first expected-result marker `→` / `result:` / `expected` / `so that` / `should` / `must` / `kết quả` / `sao cho` / `phải`; no marker → no `expect`), `test:` (segment 4+, else URL / `/code/` / `x_id=n` / date found in the prompt); the scope sends route-like names (no extension) to providers as `<folder name>:<name>` (e.g. `portal:common/home`) and keeps generic hits inside the folder when any. Otherwise: output ≤ 5 lines incl. the `Relevant Context:` header, each ≤ 160 chars (cut after the last whole ` · ` / `, ` part, marked `…`): locations first, then prompt order; generic definitions of one file merged (`- path: a() 10-40, b() 50-80`, end line from `pc_blocks.py`), a file name skipped when another line already points into it; overflow → one last line naming the rest (`more()` of a provider).
+The panel asks again once the translation arrives, with `"en"` (English text) in the body: providers' `words(en, skip)`
+add a short line per plain word naming a project thing (Vietnamese prose has no code names; the English one often does).
+CLI: `--query "…" --en "…"`.
+**Providers** (project adapter, generic hook): `.claude/pc_prompt.json` `{"providers": ["<module>.py", …], "scopes": {word: folder}}` → modules loaded
+in-process at start (index kept in memory), API `setup(root)`, `refresh()` (workspace file changed), `terms(text)` (extra names,
+e.g. `bảng store`), `brief(name)` → condensed line(s) (used instead of `answer` when present), optional `context(names, en, text)` → `{"lines": {name: line(s), '' = drop}, "extra": [lines]}` (the prompt as a whole: intent + relations between its names; queued after the answers on the same worker, within the same budget; `extra` replaces `words()`), `answer(name)` → text ('' = nothing; `path:line` = an error location), optional `words(en, skip)` → lines, `run(args)` (full command line), `more(names)` (hint for answers cut by
+size). Each name also goes to the providers (`$this->a->b` / `A::b` as `a->b`); a non-empty answer replaces its generic line
+(a close-names-only answer does not when the index found the name). They run on ONE worker thread (not thread-safe): answers are cached
+per name until any listed file changes (mtime / size, checked on the 20 s re-list), queued names no longer in the prompt are
+cancelled; `/suggest` waits ≤ 0.9 s, then returns what it has + `"pending": n` and `inject.js` shows it and asks again (≤ 20×)
+until complete. ftrackv2: `.claude/tools/where/where_suggest.py` `brief()` = one line per thing a name is (route → `@controller[:method range]` · models · views · perm; model function → signature + `path:start-end` · callers · filters; system method / helper → signature + range · callers; table → pk, column count, CREATE TABLE lines, models; `table.column` → writers, readers; config / language key → where set / used; `path:line` → `@file:line` + enclosing block + source line; unknown → close names; text-only word over 50 files → nothing); `words()` = table names (their brief line), route folders and route leaves (common words skipped); `more()` = `- more: where.py <names>`; answers ~0.1–0.5 s per new name, cached ~0 ms; `POST /where {"args"}` = any where.py command (`--show`, `--outline`, `--and` …), the full detail on demand. `/ping` lists providers + errors.
+Test: `python suggest_server.py --root . --query "fix renderReply in inject.js"` (cold + cached timing) · `--where "--outline x.py"`.
+
+**Width**: `inject.js` raises Claude's input frame (`inputContainer_*`) from `max-width:680px` to `1020px` (+50%); a narrower panel still caps it at the panel width.
+**Drag**: the grip bar on top of the box moves the whole input frame anywhere inside the Claude panel (not outside it: the panel is a webview);
+the frame becomes `position:fixed` in the webview viewport (= the panel); the position is kept in the webview's `localStorage` key `pt-pos2`, re-applied after re-renders / resizes and clamped to the panel; double-click the grip = back to the default place at the bottom.
+
+**Dịch on / off** (toggle switch above the box, green = on, remembered in the webview's `localStorage` key `pt-translate`, default On):
+Off = no Google request; 0.3 s after the last keystroke the box text goes into the prompt as typed, through `filter()` in
+`inject.js` (identity today: the hook point for a prompt filter), and `Enter` sends at once (no ✓ to wait for).
+Switching the option re-fills the prompt from the box text in the new mode. Reply translation blocks are not affected.
+
+## Vietnamese block below each English reply
+
+The newest markdown text block of an assistant reply (`[data-assistant-message] span[class*=root_]`, not tool output) gets a
+"Bản dịch VI" block appended right below it: same markdown, text translated EN → VI, code blocks left out, inline code / links /
+math copied unchanged, bold / italic kept (token pairs around them). A block is translated once its text has not changed for
+1.2 s (streaming done) and it is on screen (opening a long session does not fire one request per old reply); one reply at a time,
+per-line cache. The newest block's translation is always open; older blocks get a collapsed "Bản dịch VI ▸ Hiện" box, translated
+on first click (already translated ones open at once), "▾ Ẩn" collapses it again.
+In a block that is Vietnamese as a whole, a run without Vietnamese letters is translated only from 8 words up (short terms such as table cells stay). Vietnamese text is not translated: a line (and, for older blocks, the whole block) where ≥ 30% of the words carry a Vietnamese-only
+letter (ă â đ ê ô ơ ư or a tone mark) stays as written; a block with no English line left gets no "Bản dịch VI" box at all.
+The rest is sent with `sl=auto` (dict endpoint: one `q` per line, each detected on its own): a forced `sl=en` made Google rewrite a
+Vietnamese line into a Vietnamese paraphrase; with `auto` Google returns it unchanged, and a block whose lines all come back
+unchanged gets no box either.
+Claude's "Copy response" still copies the English original.
+
+How: `claude-patch.js` patches the installed Claude Code extension (every `~/{.vscode,.vscode-insiders,.antigravity-ide,.antigravity,.cursor,.windsurf}/extensions/anthropic.claude-code-*`, i.e. VS Code and its forks; `--undo` / uninstall in one editor unpatches all of them):
+- `webview/index.js` + one block between `/*prompt-translate:start*/ … :end*/` = `translate.js` + `inject.js`;
+- `extension.js`: the webview CSP gets `connect-src https://clients5.google.com https://translate.googleapis.com` (default `'none'` blocks the fetch).
+  Only these two hosts are opened; the CSP anchor must occur exactly once, else nothing is patched and a warning is shown.
+
+Originals are kept as `*.pt-orig` on first patch. On VS Code start the extension re-applies the patch (a Claude Code update installs a fresh
+folder) and offers "Reload Window". Commands "Gắn ô dịch vào Claude Code" / "Gỡ ô dịch khỏi Claude Code" (the latter also sets
+`promptTranslate.patchClaude` = false); CLI `node claude-patch.js [--check] [--undo]`; `install.js --uninstall` unpatches.
+
+## Commands (Ctrl+Shift+P → "Prompt Translate")
+
+| Command | Key | Result |
+|---|---|---|
+| Dịch ô prompt Claude (tại chỗ) | `Ctrl+Alt+T` while the Claude Code prompt is focused | the prompt text is replaced by its translation (`Ctrl+Z` undoes); works through VS Code's selectAll / copy / paste forwarding to the focused webview, the user's clipboard is restored after 1.5 s |
+| Dịch prompt (nhập → clipboard) | `Ctrl+Alt+T` elsewhere | input box → English in the clipboard → `Ctrl+V` into the Claude prompt |
+| Dịch clipboard | `Ctrl+Alt+Shift+T` | clipboard replaced by its translation |
+| Dịch vùng chọn | `Ctrl+Alt+T` with a selection, context menu | selection (or whole document) replaced in place |
+
+## Code masking
+
+Before translation, code spans are replaced by placeholders and restored after: backticks / fenced code, `{{ }}` / `{% %}`, URLs,
+paths / routes, `$var`, `a->b` / `A::b`, `fn()`, `file.ext`, snake_case, camelCase, `--flag value`. Setting `promptTranslate.maskCode` (default on).
+Prompt text is sent to Google: `clients5.google.com` (dict-chrome-ex) first, then `translate.googleapis.com` (gtx); an endpoint that answers 429 / a non-JSON "Sorry" page (per-IP rate limit) is skipped, the last one that worked is tried first. Text over 4000 chars is split on line boundaries.
+
+## CLI (same code)
+
+```
+node .claude/promptclever/tools/pc_prompt/translate.js "Sửa hàm getItems, giữ nguyên \`config_project_id\`"
+echo "…" | node .claude/promptclever/tools/pc_prompt/translate.js --no-mask
+```

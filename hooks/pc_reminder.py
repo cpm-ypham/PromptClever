@@ -1,0 +1,78 @@
+"""UserPromptSubmit hook: hand the due re-measures of .claude/reminders.json to Claude, who runs them unasked.
+
+Entry: {"id", "due": "YYYY-MM-DD", "say": what to check (with its baseline), "run": command, "then": how to decide}.
+Due entries (due <= today, oldest first, at most MAX_PER_PROMPT per prompt, each at most once per day:
+.tmp/reminder.json) → additionalContext: after answering the user's request, run `run`, compare with the baseline,
+apply `then`, delete the entry (or move `due` when the data is still too thin), report in a few lines.
+The user never has to remember or type anything. The agent adds an entry when it ships a change that needs a
+re-measure later. Silent otherwise (no tokens). Prompts that are not the user's (task notifications, messages from
+other sessions) are skipped.
+
+Prompt log: every user prompt is also recorded in the skill-router state (pc_router.log_prompt: last 5 prompts for
+the Stop miss log, typed /skill → metric `use` for /skill-report). The only UserPromptSubmit writer of that state.
+"""
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = next((p.parent for p in Path(__file__).resolve().parents if p.name == '.claude'), Path.cwd())
+SRC = ROOT / '.claude' / 'reminders.json'
+STATE = ROOT / '.tmp' / 'reminder.json'
+MAX_PER_PROMPT = 2  # a day with many due entries spreads them over prompts instead of one heavy turn
+NOT_USER = ('<task-notification>', 'Another Claude session', '<agent-message')
+
+
+def record_prompt(payload, raw):
+    """Prompt log for pc_router.py stop (miss log) and /skill-report; never fails the prompt."""
+    try:
+        from pc_router import load_state, load_triggers, log_prompt, save_state
+        triggers = load_triggers()
+        f, state = load_state(payload.get('session_id'))
+        log_prompt(raw, triggers, state)
+        save_state(f, state)
+    except Exception:  # noqa: BLE001  a broken log must not block the reminders
+        pass
+
+
+def main():
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode('utf-8') or '{}')
+    except ValueError:
+        payload = {}
+    prompt = str(payload.get('prompt', '')) if isinstance(payload, dict) else ''
+    if prompt.lstrip().startswith(NOT_USER):
+        return
+    record_prompt(payload, prompt.lstrip())
+    try:
+        items = json.loads(SRC.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    today = time.strftime('%Y-%m-%d')
+    try:
+        shown = json.loads(STATE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        shown = {}
+    due = sorted((i for i in items if str(i.get('due', '9999')) <= today and shown.get(i.get('id')) != today),
+                 key=lambda i: str(i.get('due')))[:MAX_PER_PROMPT]
+    if not due:
+        return
+    lines = ['Due re-measure (.claude/reminders.json, set by an earlier session; do it unasked, the user does not track it). '
+             'FIRST finish the user\'s request of this turn, then for each entry: run the command, compare with the baseline '
+             'in "say", decide by "then" (keep / tune / remove the change, with doc sync), delete the entry from '
+             'reminders.json (data still too thin → move "due" 7 days on instead), and report the numbers in ≤ 3 lines '
+             'under a heading "Đo lại theo lịch".']
+    for i in due:
+        lines.append(f"- [{i.get('id')}] {i.get('say', '')}\n  run: {i.get('run', '')}"
+                     + (f"\n  then: {i['then']}" if i.get('then') else ''))
+        shown[i.get('id')] = today
+    try:
+        STATE.parent.mkdir(exist_ok=True)
+        STATE.write_text(json.dumps(shown), encoding='utf-8')
+    except OSError:
+        pass
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': '\n'.join(lines)}}))
+
+
+if __name__ == '__main__':
+    main()

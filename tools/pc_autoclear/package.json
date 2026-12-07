@@ -1,0 +1,11 @@
+{
+  "name": "claude-autoclear",
+  "displayName": "Claude Auto Clear (local)",
+  "description": "vscode://local.claude-autoclear/run → Claude Code: New Conversation + close the old Claude tab (used by .claude/promptclever/hooks/pc_tokens.py instead of /clear)",
+  "publisher": "local",
+  "version": "0.0.6",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onUri"],
+  "contributes": {}
+}

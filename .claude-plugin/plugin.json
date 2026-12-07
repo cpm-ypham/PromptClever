@@ -1,0 +1,5 @@
+{
+  "name": "promptclever",
+  "version": "0.1.0",
+  "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, call budget, shell guard, turn tokens + auto /clear, session handoff, self-measure tools."
+}
