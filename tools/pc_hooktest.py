@@ -36,10 +36,10 @@ STATE_FILES = ['.tmp/call-budget.json', '.tmp/codebase-hint.json', '.tmp/where-h
 # pc_reminder.py prompt log (pc_router.log_prompt): (prompt, last prompt saved or None = nothing saved, skills counted as used)
 CMD = '<command-message>learn</command-message>\n<command-name>/learn</command-name>\n<command-args>x</command-args>'
 PROMPT_CASES = [
-    ('<ide_opened_file>a/b.php</ide_opened_file> sửa route setting/item/set', 'sửa route setting/item/set', []),
-    ('/verify setting/item', '/verify setting/item', ['verify']),  # core skill: present in every install
+    ('<ide_opened_file>src/app.py</ide_opened_file> fix the login form', 'fix the login form', []),
+    ('/verify src/app.py', '/verify src/app.py', ['verify']),  # core skill: present in every install
     (CMD, CMD, ['learn']),  # skill without triggers still counted
-    ('/demo/ trang list lỗi', '/demo/ trang list lỗi', []),  # a path, not a slash command
+    ('/docs/ page shows an error', '/docs/ page shows an error', []),  # a path, not a slash command
     ('/nosuchskill abc', '/nosuchskill abc', []),
     ('<task-notification>\n<status>completed</status></task-notification>', None, []),
     ('Another Claude session sent a message:\n<agent-message from="a1">done', None, []),

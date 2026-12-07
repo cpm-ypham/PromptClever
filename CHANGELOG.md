@@ -4,6 +4,14 @@ Numbers behind each decision: `MEASUREMENTS.md`.
 
 ## 2026-12-07
 
+- **Fixes (review 3)**: `pc_autoclear/build.py` installs the extension on macOS / Linux (no `shell=True` with a list);
+  `pc_router.py` catches the `/verify` timeout, so state and block count are saved; hooks run with the Python found
+  (`python` or `python3`), not a fixed `python`; one shared root (`pc_config.ROOT`, `CLAUDE_PROJECT_DIR`) in every
+  hook and tool; `pc_setup.py --rollback` also restores the skill copies of `pc_skills.py`.
+- **Generic**: correction / directive words per language in config (`tools/pc_words.py`) for `pc_waste.py` and
+  `pc_handoff.py`; `scan.py` moved to `tools/pc_scan.py`; generic `pc_hooktest.py` fixtures.
+- **Versioning**: `tools/pc_version.py` bumps the patch of `plugin.json` on every commit (SemVer: 0.1.0 → 0.1.1 → 0.1.2 …)
+  and tags it `v<version>`; latency per prompt in Quick start; plugin / hooks descriptions match the behaviour.
 - **Docs**: README starts with Quick start and a map of the docs; `hooks/README.md` opens with a table of every hook
   (event, effect, default, config); numbers moved to `MEASUREMENTS.md`, history to this file.
 - **Latency**: `tools/pc_hooktime.py` reports hook time per hook, per tool call and per prompt from the `durationMs`

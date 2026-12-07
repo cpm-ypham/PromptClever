@@ -30,6 +30,9 @@ python .claude/promptclever/tools/pc_setup.py              # dry run: what it wo
 python .claude/promptclever/tools/pc_setup.py --install    # apply (backup first; --rollback undoes it)
 ```
 
+Cost: the hooks add about 2.4 s per prompt (median 2.2 s, P95 3.6 s; the `/where` hint alone P95 1.5 s), measured on
+one project (`MEASUREMENTS.md`). Pin a release with `git checkout v<version>` (every commit is tagged, `tools/pc_version.py`).
+
 Then start a new Claude Code session. Guards start in their safe mode (notes, logs); turn one to `deny` in
 `.claude/promptclever.json` only after its log shows it helps on your project.
 
@@ -215,6 +218,8 @@ install/<path>              every file PromptClever needs outside the core, at i
                              missing keys only; code: marked copy, updated). Project data written while working
                              (rules.json by /learn, reminders.json, skills/triggers.json) is never shipped: the core
                              runs without it and the writer creates it
+tools/pc_scan.py         folder / file-type statistics (SQLite cache)
+tools/pc_version.py      automatic SemVer patch + tag on every commit (0.1.1, 0.1.2 …)
 tools/pc_autoclear/      VS Code extension: auto /clear in the same panel
 tools/pc_prompt/         VS Code extension + CLI: Vietnamese prompt → English (Google, 0 AI token), reply → Vietnamese
 ```
@@ -243,9 +248,9 @@ Known: an installed plugin also lists its `skills/` (namespaced `promptclever:<n
 
 Before a public release:
 
-1. Move project-specific values into one config file (`promptclever.json`): skill / verify script paths of
+1. Done: project-specific values in one config file (`promptclever.json`): skill / verify script paths of
    `pc_router.py`, the schema-dump list of `pc_shell.py`, the transcript folder of `pc_rulesload.py`,
-   the language of user-facing messages.
+   the language of user-facing messages, correction / directive words per language (`tools/pc_words.py`).
 2. Done: `hooks/hooks.json` (setup only; the other hooks run from settings.json, no double run), root from `CLAUDE_PROJECT_DIR` in `pc_setup.py`.
 3. Ship the generic skills under `skills/` (done: `skill-report`, `token`, `tool`, `clean-tmp`, `learn`, `verify` with
    its project plugin from `.claude/promptclever.json` `verify.plugin`; next: the core of `where`), installed by
