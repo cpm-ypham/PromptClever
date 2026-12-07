@@ -10,7 +10,7 @@ Scheme (SemVer): 0.1.0 → 0.1.1 → 0.1.2 … → 0.1.10 (patch + 1; major / mi
   python tools/pc_version.py --pre-commit     (git hook) bump + stage plugin.json, unless the commit already changes "version"
   python tools/pc_version.py --post-commit    (git hook) annotated tag v<version> on the new commit, when missing
 
-Push the tags with `git push --follow-tags`. An amended commit is bumped again (one number skipped, harmless).
+--install-hook also sets `push.followTags` for this clone, so a plain `git push` publishes the tags. An amended commit is bumped again (one number skipped, harmless).
 """
 import json
 import re
@@ -94,6 +94,7 @@ def install_hook():
         f.write_bytes(HOOK.format(what=what).encode('utf-8'))
         f.chmod(0o755)
         print(f'pc_version: installed {f}')
+    git('config', 'push.followTags', 'true')  # tags are made locally; without this a plain push leaves them behind
     return 0
 
 

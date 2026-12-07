@@ -240,7 +240,9 @@ def step_skills(write, quiet):
     if r.returncode == 0:
         return []
     if write:
-        subprocess.run([sys.executable, str(script), '--write'], capture_output=True)
+        w = subprocess.run([sys.executable, str(script), '--write'], capture_output=True, text=True, encoding='utf-8')
+        if w.returncode:  # raised → main() rolls the whole write back
+            raise RuntimeError(f'pc_skills.py --write failed: {(w.stderr or w.stdout).strip()[-300:]}')
     return ['skills: pc_skills.py --write (.claude/skills/ copies missing or stale)']
 
 
@@ -319,8 +321,8 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify():
-    """Problems after a write: unreadable JSON, core copy or install targets differing from their source."""
+def verify(skills_written=True):
+    """Problems after a write: unreadable JSON, core copy, install targets or skill copies differing from their source."""
     bad = []
     for rel in touched_files():
         path = ROOT / rel
@@ -347,6 +349,11 @@ def verify():
         have = dst.read_text(encoding='utf-8') if dst.is_file() else None
         if have is not None and have != want and MARK.format(rel=rel) in have:
             bad.append(f'{rel} differs from install/{rel} after the write')
+    skills = TARGET / 'tools' / 'pc_skills.py'
+    if skills_written and skills.is_file():  # SessionStart --auto leaves the skills to the pc_skills.py --sync hook
+        r = subprocess.run([sys.executable, str(skills), '--check'], capture_output=True, text=True, encoding='utf-8')
+        if r.returncode:
+            bad.append('skill copies in .claude/skills/ differ from their source after the write (pc_skills.py --check)')
     return bad
 
 
@@ -386,7 +393,7 @@ def main(argv):
         saved = backup()
         try:
             todo = plan_all(True, auto, fresh)
-            bad = verify()
+            bad = verify(not (auto and not fresh))  # same condition as step_skills writing them
         except Exception as e:  # any failure mid-write → back to the state before
             bad = [f'{type(e).__name__}: {e}']
         if bad:

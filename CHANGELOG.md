@@ -4,6 +4,12 @@ Numbers behind each decision: `MEASUREMENTS.md`.
 
 ## 2026-12-07
 
+- **Fixes (review 4)**: CI lint clean again (`pc_hooktime.py` unused import); `pc_setup.py` rolls back when
+  `pc_skills.py --write` fails and checks the skill copies after a write; one install flag in every message
+  (`--install`); the `/where` hint after a grep is opt-in (config `where.hint: true`, ~0.7 s per grep);
+  `pc_version.py --install-hook` sets `push.followTags`, so tags reach the remote; core skill descriptions in English
+  only (project trigger phrases go in a description-only `.claude/skills-extra/<name>.md`).
+
 - **Fixes (review 3)**: `pc_autoclear/build.py` installs the extension on macOS / Linux (no `shell=True` with a list);
   `pc_router.py` catches the `/verify` timeout, so state and block count are saved; hooks run with the Python found
   (`python` or `python3`), not a fixed `python`; one shared root (`pc_config.ROOT`, `CLAUDE_PROJECT_DIR`) in every

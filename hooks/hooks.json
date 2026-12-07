@@ -1,5 +1,5 @@
 {
-  "description": "PromptClever as an installed plugin: on every session start, tools/pc_setup.py --auto only reports what is missing or stale in the project (core copy, config, hook runner, hooks in .claude/settings.json, .gitignore, skills); it changes nothing — run `pc_setup.py --write` to apply. The other hooks run from the project's settings.json, so they are not listed here (no double run).",
+  "description": "PromptClever as an installed plugin: on every session start, tools/pc_setup.py --auto only reports what is missing or stale in the project (core copy, config, hook runner, hooks in .claude/settings.json, .gitignore, skills); it changes nothing — run `pc_setup.py --install` to apply. The other hooks run from the project's settings.json, so they are not listed here (no double run).",
   "hooks": {
     "SessionStart": [
       {

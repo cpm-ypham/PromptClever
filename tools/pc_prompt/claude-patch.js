@@ -1,7 +1,7 @@
 'use strict';
 // Patch the installed Claude Code VS Code extension(s) so its prompt panel gets the VI -> EN box of inject.js:
 //   webview/index.js  + block (translate.js + inject.js) between markers
-//   extension.js      CSP of the webview + connect-src for the two Google Translate endpoints and 127.0.0.1 (suggest server)
+//   extension.js      CSP of the webview + connect-src for 127.0.0.1 (suggest server, also the proxy of the translation endpoint)
 // Idempotent; a Claude Code update installs a new folder -> extension.js re-patches it on start.
 // CLI: node claude-patch.js [--undo] [--check]
 const fs = require('fs');
@@ -11,9 +11,12 @@ const path = require('path');
 const MARK_S = '/*prompt-translate:start*/';
 const MARK_E = '/*prompt-translate:end*/';
 const CSP_ANCHOR = 'content="default-src \'none\'; ${';
-// Google Translate + the local suggest server (suggest_server.py, any port on 127.0.0.1).
-const CSP_ADD = 'connect-src https://clients5.google.com https://translate.googleapis.com http://127.0.0.1:*; ';
-const CSP_OLD = ['connect-src https://clients5.google.com https://translate.googleapis.com; ']; // earlier patches: removed
+// The local suggest server only (suggest_server.py, any port on 127.0.0.1): translation requests go through its /translate.
+const CSP_ADD = 'connect-src http://127.0.0.1:*; ';
+const CSP_OLD = [ // earlier patches: removed
+    'connect-src https://clients5.google.com https://translate.googleapis.com http://127.0.0.1:*; ',
+    'connect-src https://clients5.google.com https://translate.googleapis.com; ',
+];
 // Cache-bust: the panel's <script src> of webview/index.js gets ?v=<panel load time>, so a newly opened panel
 // never runs a cached copy of an older patch. No match (Claude Code changed its HTML) -> skipped, not an error.
 // '&pts=<port>' tells inject.js the port of its window's suggest server. Computed inside Claude Code's own extension

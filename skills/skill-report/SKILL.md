@@ -1,6 +1,6 @@
 ---
 name: skill-report
-description: Report how well the PromptClever skill router works — per skill nudged (file touched) / used, hints followed, /verify blocks on Stop, misses with their prompts and files — and propose file triggers for .claude/skills/triggers.json. Use when asked "skill hoạt động thế nào", "báo cáo skill", "router có nhắc đúng không", or weekly to tune triggers.
+description: Report how well the PromptClever skill router works — per skill nudged (file touched) / used, hints followed, /verify blocks on Stop, misses with their prompts and files — and propose file triggers for .claude/skills/triggers.json. Use when asked "how are the skills doing", "skill report", "does the router nudge the right skill", or weekly to tune triggers.
 ---
 
 # /skill-report

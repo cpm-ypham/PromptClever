@@ -4,3 +4,4 @@ __pycache__/
 node_modules/
 ~$*
 IMPROVE*.md
+pc_prompt-translate.json

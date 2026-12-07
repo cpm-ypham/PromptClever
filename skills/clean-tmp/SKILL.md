@@ -1,6 +1,6 @@
 ---
 name: clean-tmp
-description: Clean the .tmp/ scratch dir of this project — delete old caches, outputs, one-shot scripts and backups already covered by a commit in every repo, rotate the skill-router logs, keep everything a rule / skill / memory / settings names, and flag tools that live in .tmp but should move to .claude/tools/. Use when asked "dọn .tmp", "clean tmp", ".tmp đầy", "cleanup", or when .tmp grows past a few hundred MB.
+description: Clean the .tmp/ scratch dir of this project — delete old caches, outputs, one-shot scripts and backups already covered by a commit in every repo, rotate the skill-router logs, keep everything a rule / skill / memory / settings names, and flag tools that live in .tmp but should move to .claude/tools/. Use when asked "clean tmp", ".tmp is full", "cleanup", or when .tmp grows past a few hundred MB.
 ---
 
 # /clean-tmp

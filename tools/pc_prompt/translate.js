@@ -1,6 +1,6 @@
 'use strict';
 // Vietnamese -> English prompt translation. No VS Code dependency: used by extension.js and as a CLI.
-// Engine: Google Translate (free endpoint, no key, no AI tokens).
+// Engine: the endpoint the user set (Google translate_a format), see CONFIG_FILE below; none set -> error, nothing sent.
 // CLI: node translate.js [--no-mask] "text"  (or text on stdin)
 
 // Spans that must reach the output unchanged (code, paths, identifiers): longest / most specific first.
@@ -61,36 +61,63 @@ function chunks(text, max = 4000) {
     return parts;
 }
 
-// Free Google endpoints; Google rate-limits each one per IP (HTTP 429 / "Sorry" page), so on failure try the next.
-// The one that answered last is tried first next time.
-const ENDPOINTS = [
-    {   // Chrome dictionary extension: one q per line -> ["text", …] (sl=auto: [["text","vi"], …]); each line detected on its own
-        url: 'https://clients5.google.com/translate_a/t?client=dict-chrome-ex',
-        perLine: true,
-        parse: (d) => (Array.isArray(d) ? d.map((x) => (Array.isArray(x) ? x[0] : x)) : null),
-    },
-    {   // gtx: [[["en","vi",…],…],…]
-        url: 'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t',
-        parse: (d) => (Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((s) => (s && s[0]) || '').join('') : null),
-    },
-];
-let preferred = 0;
+// The user's endpoint (no default: text sent there leaves the machine): pc_prompt-translate.json in the PromptClever folder
+// {"endpoint": "<url>", "timeout": <s>}, written by the panel's "Dịch" popup through suggest_server.py.
+// Request: `<endpoint>&sl=..&tl=..` (or `?sl=`), POST `q=<text>`; Google translate_a format:
+//   /translate_a/single (gtx): one q -> [[["en","vi",…],…],…]
+//   otherwise (e.g. /translate_a/t dict-chrome-ex): one q per line -> ["text", …] (sl=auto: [["text","vi"], …])
+const CONFIG_FILE = 'pc_prompt-translate.json';
+const TIMEOUT = { def: 3, min: 1, max: 5 }; // s
+const SUGGESTED_ENDPOINT = 'https://clients5.google.com/translate_a/t?client=dict-chrome-ex';
 
-async function callEndpoint(ep, text, signal, sl, tl) {
+function normConfig(c) {
+    const endpoint = String((c && c.endpoint) || '').trim();
+    let timeout = Number(c && c.timeout);
+    if (!Number.isFinite(timeout) || timeout <= 0) timeout = TIMEOUT.def;
+    timeout = Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, timeout));
+    return { endpoint: /^https?:\/\/[^\s]+$/i.test(endpoint) ? endpoint : '', timeout };
+}
+
+// Node only (extension commands, CLI): the config file of the PromptClever folder = two levels above the source folder
+// (source.json of an installed copy names it). The webview passes opts.config (read through suggest_server.py).
+function loadConfig() {
+    if (typeof require !== 'function' || typeof window !== 'undefined') return normConfig(null);
+    const fs = require('fs'), path = require('path');
+    let dir = __dirname;
+    try { dir = JSON.parse(fs.readFileSync(path.join(__dirname, 'source.json'), 'utf8')).dir || dir; } catch (e) { /* not installed */ }
+    try { return normConfig(JSON.parse(fs.readFileSync(path.join(dir, '..', '..', CONFIG_FILE), 'utf8'))); } catch (e) { return normConfig(null); }
+}
+
+const perLineOf = (url) => !/\/translate_a\/single\b/.test(url);
+function parseBody(d, perLine) {
+    if (!perLine) return Array.isArray(d) && Array.isArray(d[0]) ? d[0].map((s) => (s && s[0]) || '').join('') : null;
+    return Array.isArray(d) ? d.map((x) => (Array.isArray(x) ? x[0] : x)) : null;
+}
+
+// Direct request (Node). post(qs, sl, tl, signal) -> response body text.
+function directPost(cfg) {
+    return async (qs, sl, tl, signal) => {
+        const res = await fetch(`${cfg.endpoint}${cfg.endpoint.includes('?') ? '&' : '?'}sl=${sl}&tl=${tl}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: qs.map((q) => 'q=' + encodeURIComponent(q)).join('&'),
+            signal,
+        });
+        const body = await res.text();
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return body;
+    };
+}
+
+async function callEndpoint(cfg, post, text, signal, sl, tl) {
     // perLine: blank lines are not sent (re-inserted), each line keeps its own leading / trailing whitespace.
+    const perLine = perLineOf(cfg.endpoint);
     const lines = text.split('\n');
-    const sent = ep.perLine ? lines.filter((l) => l.trim()) : [text];
-    const res = await fetch(`${ep.url}&sl=${sl}&tl=${tl}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: sent.map((q) => 'q=' + encodeURIComponent(q.trim())).join('&'),
-        signal,
-    });
-    const body = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const sent = perLine ? lines.filter((l) => l.trim()) : [text];
+    const body = await post(sent.map((q) => q.trim()), sl, tl, signal);
     let out;
-    try { out = ep.parse(JSON.parse(body)); } catch (e) { out = null; }
-    if (!ep.perLine) {
+    try { out = parseBody(JSON.parse(body), perLine); } catch (e) { out = null; }
+    if (!perLine) {
         if (typeof out !== 'string') throw new Error('unexpected response');
         return out;
     }
@@ -99,56 +126,35 @@ async function callEndpoint(ep, text, signal, sl, tl) {
     return lines.map((l) => (l.trim() ? l.match(/^\s*/)[0] + out[k++] + l.match(/\s*$/)[0] : l)).join('\n');
 }
 
-// One endpoint at a time; one that fails (429 "Sorry" page) starts the next at once.
-// No parallel hedging: measured 2026-12-03 it was not faster (median 969 vs 899 ms, both endpoints are slow
-// together) and doubled the requests, i.e. the 429 risk.
-function googleOne(text, timeoutMs, signal, sl, tl) {
-    return new Promise((resolve, reject) => {
-        const ctrls = [];
-        const errors = [];
-        let next = 0, done = false;
-        const finish = (fn, v) => {
-            if (done) return;
-            done = true;
-            ctrls.forEach((c) => c.abort());
-            fn(v);
-        };
-        const start = () => {
-            if (done || next >= ENDPOINTS.length) return;
-            const i = (preferred + next++) % ENDPOINTS.length;
-            const ep = ENDPOINTS[i];
-            const c = new AbortController();
-            ctrls.push(c);
-            const sig = AbortSignal.any([c.signal, AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
-            callEndpoint(ep, text, sig, sl, tl).then((out) => { preferred = i; finish(resolve, out); }, (e) => {
-                if (done) return;
-                if (signal && signal.aborted) return finish(reject, new Error('aborted'));
-                errors.push(`${new URL(ep.url).hostname}: ${e.message}`);
-                if (errors.length >= ENDPOINTS.length) finish(reject, new Error(`Google Translate failed (${errors.join('; ')})`));
-                else start();
-            });
-        };
-        start();
-    });
-}
-
 // sl / tl: source / target language (default vi -> en; the reply translation of inject.js uses auto -> vi: a forced sl=en
 // rewrites a Vietnamese line into a Vietnamese paraphrase, sl=auto returns it unchanged).
-async function google(text, { timeoutMs = 15000, signal, sl = 'vi', tl = 'en' } = {}) {
+// opts.config {endpoint, timeout} (default: loadConfig()), opts.post (default: direct fetch; the webview: suggest server proxy).
+async function remote(text, { config, post, signal, sl = 'vi', tl = 'en' } = {}) {
+    const cfg = normConfig(config || loadConfig());
+    if (!cfg.endpoint) throw new Error('chưa cấu hình endpoint dịch (bật "Dịch" trong panel)');
+    const send = post || directPost(cfg);
     // Keep leading / trailing whitespace of each chunk: Google trims it.
     const out = [];
     for (const c of chunks(text)) {
         const lead = c.match(/^\s*/)[0];
         const trail = c.slice(lead.length).match(/\s*$/)[0];
         const body = c.trim();
-        out.push(lead + (body ? await googleOne(body, timeoutMs, signal, sl, tl) : '') + trail);
+        let tr = '';
+        if (body) {
+            const sig = AbortSignal.any([AbortSignal.timeout(cfg.timeout * 1000), ...(signal ? [signal] : [])]);
+            try { tr = await callEndpoint(cfg, send, body, sig, sl, tl); } catch (e) {
+                if (signal && signal.aborted) throw new Error('aborted');
+                throw new Error(e.name === 'TimeoutError' || /timed? ?out/i.test(e.message) ? `quá ${cfg.timeout}s` : e.message);
+            }
+        }
+        out.push(lead + tr + trail);
     }
     return { text: out.join('') };
 }
 
 async function translateRaw(text, opts) {
     const m = opts.mask !== false ? mask(text) : { text, kept: [] };
-    const r = await google(m.text, opts);
+    const r = await remote(m.text, opts);
     return unmask(r.text, m.kept);
 }
 
@@ -173,7 +179,7 @@ async function translate(text, opts = {}) {
     return { text: lines.map((l) => (l.trim() ? cache.get(l) : l)).join('\n') };
 }
 
-module.exports = { translate, mask, unmask };
+module.exports = { translate, mask, unmask, normConfig, loadConfig, TIMEOUT, SUGGESTED_ENDPOINT };
 
 // CLI only under Node (the same file is also bundled into the Claude Code webview by claude-patch.js).
 if (typeof require !== 'undefined' && require.main === module) {

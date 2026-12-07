@@ -19,7 +19,7 @@ before, plain run after → output diff + median ms per PostToolUse hook. Real t
 | `pc_scope.py` | PreToolUse (Read, Grep, Glob, Edit, Write, Bash …) | call outside the folder of the prompt's first word | off until configured; then `log` | `scope` (`mode` log / warn / deny) |
 | `pc_router.py tool` | PostToolUse (Edit, Write, Read, Grep, Glob, Skill) | nudges the skill whose files were touched | note only | `.claude/skills/triggers.json` |
 | `pc_budget.py` | PostToolUse | serial read-only calls, re-reads, split edits, with their $ | note only | — |
-| `promptclever-where-hint.py` | PostToolUse (Grep, Bash, PowerShell) | after a grep of a code name: the `where.py` answer | note only | `where` |
+| `promptclever-where-hint.py` | PostToolUse (Grep, Bash, PowerShell) | after a grep of a code name: the `where.py` answer; off unless `where.hint: true` | note only | `where` |
 | `pc_edithint.py` | PostToolUse (Bash, PowerShell) | inline `sed -i` / python write of a source file → use Edit | note only | — |
 | `pc_router.py stop` | Stop | runs the project's verify on touched files | blocks at most 2× | `verify` |
 | `pc_tokens.py` | Stop (+ status line) | tokens and API $ of the turn, "/clear NOW" warning | message only | `tokens` (`usage_api` off) |

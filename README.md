@@ -30,8 +30,9 @@ python .claude/promptclever/tools/pc_setup.py              # dry run: what it wo
 python .claude/promptclever/tools/pc_setup.py --install    # apply (backup first; --rollback undoes it)
 ```
 
-Cost: the hooks add about 2.4 s per prompt (median 2.2 s, P95 3.6 s; the `/where` hint alone P95 1.5 s), measured on
-one project (`MEASUREMENTS.md`). Pin a release with `git checkout v<version>` (every commit is tagged, `tools/pc_version.py`).
+Cost: the hooks add about 2.4 s per prompt (median 2.2 s, P95 3.6 s), measured on one project over 15 prompts
+(`MEASUREMENTS.md`); the `/where` hint after a grep (P95 1.5 s) is off unless config `where.hint: true`.
+Pin a release with `git checkout v<version>` (`git ls-remote --tags origin` lists the published ones; `tools/pc_version.py`).
 
 Then start a new Claude Code session. Guards start in their safe mode (notes, logs); turn one to `deny` in
 `.claude/promptclever.json` only after its log shows it helps on your project.
@@ -52,11 +53,12 @@ Then start a new Claude Code session. Guards start in their safe mode (notes, lo
 - **`tools/pc_prompt/` is experimental and not installed by default.** It patches Claude Code's own extension files
   (`webview/index.js`, and the webview CSP in `extension.js`) to add a translate box. This is not a supported extension
   point: a Claude Code update can break it, it may conflict with Anthropic's terms, and it widens what the webview
-  (which holds your logged-in session) may connect to (Google Translate, `127.0.0.1`). `install.js` refuses to run
+  (which holds your logged-in session) may connect to (`127.0.0.1`). `install.js` refuses to run
   without `--accept-risks`; `install.js --uninstall` restores the original files.
-- **Prompt text and replies sent through `pc_prompt` go to Google** (unofficial endpoints `clients5.google.com`
-  `dict-chrome-ex` and `translate.googleapis.com` `gtx`, no account, no contract). Code, table names and anything else you
-  type leave your machine. Do not use it on code you may not share with a third party.
+- **Prompt text and replies sent through `pc_prompt` go to the translation endpoint you set** (translation is Off until
+  you set one in the panel's "Dịch" popup; the suggested one, Google `dict-chrome-ex`, is unofficial: no account, no
+  contract). Code, table names and anything else you type leave your machine. Do not use it on code you may not share
+  with a third party.
 - **Usage API (off by default).** With `tokens.usage_api: true`, `hooks/pc_tokens.py` reads the login token of
   `~/.claude/.credentials.json` (in memory only, never printed or stored) to call `/api/oauth/usage`, an undocumented
   endpoint that may change at any time. Off: the status line uses only what Claude Code passes to it.
@@ -129,15 +131,16 @@ skill copies in `.claude/skills/`.
 
 ### Quyền riêng tư và rủi ro (đọc trước khi cài)
 
+## https://clients5.google.com/translate_a/t?client=dict-chrome-ex: endpoint của extension từ điển Chrome. Mỗi dòng gửi một tham số q riêng và được nhận diện ngôn ngữ riêng. Endpoint này được thử trước.
+
+
+
 - **`tools/pc_prompt/` là thử nghiệm, không cài mặc định.** Nó sửa file của extension Claude Code (`webview/index.js`,
   CSP webview trong `extension.js`) để thêm ô dịch. Đây không phải điểm mở rộng được hỗ trợ: Claude Code cập nhật có thể
   làm hỏng nó, có thể trái điều khoản của Anthropic, và nó mở rộng nơi webview (đang giữ phiên đăng nhập) được kết nối tới
-  (Google Translate, `127.0.0.1`). `install.js` chỉ chạy khi có `--accept-risks`; `install.js --uninstall` trả file gốc.
-- **Prompt và câu trả lời đi qua `pc_prompt` được gửi tới Google** (endpoint không chính thức, không tài khoản, không
-  hợp đồng). Code, tên bảng và mọi thứ bạn gõ rời khỏi máy. Không dùng với code không được chia sẻ cho bên thứ ba.
-- **Usage API (mặc định tắt).** Với `tokens.usage_api: true`, `hooks/pc_tokens.py` đọc token đăng nhập trong
-  `~/.claude/.credentials.json` (chỉ trong bộ nhớ, không in, không lưu) để gọi `/api/oauth/usage`, một endpoint không
-  công khai, có thể đổi bất cứ lúc nào.
+  (`127.0.0.1`). `install.js` chỉ chạy khi có `--accept-risks`; `install.js --uninstall` trả file gốc.
+- **Prompt và câu trả lời đi qua `pc_prompt` được gửi tới endpoint dịch bạn nhập** (dịch tắt cho tới khi nhập endpoint trong popup "Dịch"; endpoint gợi ý của Google không chính thức, không tài khoản, không hợp đồng). Code, tên bảng và mọi thứ bạn gõ rời khỏi máy. Không dùng với code không được chia sẻ cho bên thứ ba.
+- **Usage API (mặc định tắt).** Với `tokens.usage_api: true`, `hooks/pc_tokens.py` đọc token đăng nhập trong `~/.claude/.credentials.json` (chỉ trong bộ nhớ, không in, không lưu) để gọi `/api/oauth/usage`, một endpoint không công khai, có thể đổi bất cứ lúc nào.
 - Phần còn lại chỉ đọc file trên máy và chỉ ghi trong dự án (`.claude/`, `.tmp/`). Không gọi mạng.
 
 ### Yêu cầu
@@ -160,6 +163,10 @@ python .claude/promptclever/tools/pc_setup.py --install  # cài thật
 `.claude/hooks/promptclever-*.py`, các hook trong `.claude/settings.json` (thêm status line nếu dự án chưa có),
 `/.tmp/` trong `.gitignore` và các skill trong `.claude/skills/`. Giá trị đã có và file của dự án không bao giờ bị ghi đè.
 Mở phiên Claude Code mới: hook chỉ được nạp khi bắt đầu phiên.
+
+Chi phí: các hook thêm khoảng 2,4 s mỗi prompt (trung vị 2,2 s, P95 3,6 s; riêng gợi ý `/where` P95 1,5 s), đo trên
+một dự án (`MEASUREMENTS.md`). Mỗi commit có tag `v<version>` (SemVer, `tools/pc_version.py`): ghim một bản cố định
+bằng `git -C .claude/promptclever checkout v<version>` thay vì `git pull` từ `main`.
 
 Dạng plugin: `.claude-plugin/plugin.json` + `hooks/hooks.json` chạy `tools/pc_setup.py --auto` mỗi khi bắt đầu phiên,
 chỉ báo những gì còn thiếu (một dòng, không ghi gì). Chỉ tự ghi khi `.claude/promptclever.json` của dự án có
@@ -221,7 +228,7 @@ install/<path>              every file PromptClever needs outside the core, at i
 tools/pc_scan.py         folder / file-type statistics (SQLite cache)
 tools/pc_version.py      automatic SemVer patch + tag on every commit (0.1.1, 0.1.2 …)
 tools/pc_autoclear/      VS Code extension: auto /clear in the same panel
-tools/pc_prompt/         VS Code extension + CLI: Vietnamese prompt → English (Google, 0 AI token), reply → Vietnamese
+tools/pc_prompt/         VS Code extension + CLI: Vietnamese prompt → English (endpoint set by the user, 0 AI token), reply → Vietnamese
 ```
 
 ## Naming
@@ -261,3 +268,7 @@ Before a public release:
    metrics + dashboard `tools/pc_report.py`; English messages of pc_tokens (project wording in config `tokens`);
    sanitized real-transcript regression fixtures (`tests/harvest.py` → `tests/fixtures/real_shell.json`); subagent
    calls checked by the scope guard. Left: a second project's numbers.
+5. Done: versioning — every commit bumps the SemVer patch of `.claude-plugin/plugin.json` and is tagged `v<version>`
+   (`tools/pc_version.py`; contributors run `python tools/pc_version.py --install-hook` once per clone, which also sets
+   `push.followTags`); the early "no message" commits are squashed. Left: move the experimental `tools/pc_prompt/`
+   to its own repo.

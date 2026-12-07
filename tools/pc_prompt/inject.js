@@ -3,8 +3,10 @@
 // Enter = SEND (the prompt's form submit) + empty the VI box and the context box once the send is confirmed (kept when it fails), focus stays in the VI box — only once the translation of the box's
 // current text has arrived (✓); before that Enter only starts the translation and sends nothing;
 // Shift+Enter = new line; Esc = clear the VI box.
-// "Dịch" on/off switch above the box (localStorage 'pt-translate'): Off = the box text goes to the prompt as typed, through
-// filter() (identity for now: the hook point of a later prompt filter), and Enter sends it with no translation wait.
+// "Dịch" on/off switch above the box (localStorage 'pt-translate-on', default Off): Off = the box text goes to the prompt as typed, through
+// filter() (identity for now: the hook point of a later prompt filter), and Enter sends it with no translation wait; no reply translation.
+// Switching it On opens a popup: endpoint (empty, the Google dict URL only as placeholder: text sent there leaves the machine) +
+// timeout (default 3 s, max 5 s), saved by suggest_server.py to pc_prompt-translate.json; requests go through that server.
 // Replies: below each text block of an assistant message, a Vietnamese translation block (see "Replies" below).
 (function () {
     if (window.__promptTranslate) return;
@@ -56,7 +58,23 @@
 .pt-vi.pt-old > .pt-vi-label:hover{opacity:1;}
 .pt-vi.pt-old:not(.pt-open){padding-bottom:4px;}
 .pt-vi.pt-old:not(.pt-open) > :not(.pt-vi-label){display:none;}
-.pt-vi-err{font-size:11px;color:var(--vscode-errorForeground);}`;
+.pt-vi-err{font-size:11px;color:var(--vscode-errorForeground);}
+.pt-modal{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);}
+.pt-modal .pt-dlg{box-sizing:border-box;width:min(460px,calc(100% - 24px));padding:14px 16px;border-radius:8px;font-size:12px;
+  color:var(--vscode-foreground);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));
+  border:1px solid var(--vscode-widget-border,rgba(127,127,127,.4));box-shadow:0 4px 18px rgba(0,0,0,.35);}
+.pt-modal h3{margin:0 0 8px;font-size:13px;}
+.pt-modal label{display:block;margin:8px 0 3px;font-weight:600;}
+.pt-modal input{box-sizing:border-box;width:100%;padding:4px 6px;font:inherit;border-radius:4px;outline:none;
+  color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,rgba(127,127,127,.4));}
+.pt-modal input:focus{border-color:var(--vscode-focusBorder);}
+.pt-modal .pt-note{margin:6px 0 0;opacity:.75;white-space:pre-line;word-break:break-all;}
+.pt-modal .pt-err{min-height:1.2em;margin:6px 0 0;color:var(--vscode-errorForeground);}
+.pt-modal .pt-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;}
+.pt-modal button{padding:4px 12px;font:inherit;border:0;border-radius:3px;cursor:pointer;
+  color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground,rgba(127,127,127,.25));}
+.pt-modal button.pt-ok{color:var(--vscode-button-foreground);background:var(--vscode-button-background);}
+.pt-modal button:disabled{opacity:.5;cursor:default;}`;
     document.head.appendChild(style);
 
     const box = document.createElement('div');
@@ -73,9 +91,9 @@
     field.className = 'pt-field';
     field.append(ta, status);
 
-    // Translate option: On = Google VI -> EN; Off = pass-through (filter()).
+    // Translate option: On = VI -> EN through the user's endpoint; Off (default) = pass-through (filter()).
     const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; } };
-    let translateOn = store('pt-translate') !== '0';
+    let translateOn = store('pt-translate-on') === '1'; // new key: the old 'pt-translate' defaulted to On
     const opt = document.createElement('div');
     opt.className = 'pt-opt';
     // Box layout: "Nhập prompt" label + Dịch switch (right) / VI box / "Gợi ý ngữ cảnh" (no behavior yet) /
@@ -191,6 +209,79 @@
         }
         return 0;
     })();
+
+    // ---- Translation endpoint: config + requests through suggest_server.py (the webview CSP opens 127.0.0.1 only) ----
+    const SG_URL = (p) => `http://127.0.0.1:${SG_PORT}${p}`;
+    let tcfg = null; // {endpoint, timeout} as saved
+    const loadCfg = () => (SG_PORT ? fetch(SG_URL('/translate-config')).then((r) => r.json()).then((c) => (tcfg = T.normConfig(c))) : Promise.reject(new Error('no server')));
+    const proxyPost = async (q, sl, tl, signal) => {
+        const r = await fetch(SG_URL('/translate'), { method: 'POST', body: JSON.stringify({ q, sl, tl }), signal });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || typeof d.body !== 'string') throw new Error(d.error || `HTTP ${r.status}`);
+        return d.body;
+    };
+    const topts = (o) => Object.assign({ config: tcfg || { endpoint: '' }, post: proxyPost }, o);
+    // Popup shown when the switch is turned On: resolves true once saved, false when cancelled.
+    function askConfig() {
+        return new Promise((resolve) => {
+            const modal = document.createElement('div');
+            modal.className = 'pt-modal';
+            const dlg = document.createElement('div');
+            dlg.className = 'pt-dlg';
+            const h = document.createElement('h3');
+            h.textContent = 'Bật dịch: endpoint API dịch';
+            const mk = (text, input) => { const l = document.createElement('label'); l.textContent = text; l.htmlFor = input.id = 'pt-' + Math.random().toString(36).slice(2, 8); return l; };
+            const ep = document.createElement('input');
+            ep.type = 'url';
+            ep.placeholder = T.SUGGESTED_ENDPOINT;
+            ep.value = (tcfg && tcfg.endpoint) || '';
+            const to = document.createElement('input');
+            to.type = 'number';
+            to.min = T.TIMEOUT.min; to.max = T.TIMEOUT.max; to.step = '0.5';
+            to.value = (tcfg && tcfg.timeout) || T.TIMEOUT.def;
+            const note = document.createElement('div');
+            note.className = 'pt-note';
+            note.textContent = `Prompt và câu trả lời sẽ được gửi tới endpoint này (ra ngoài máy). Gợi ý: ${T.SUGGESTED_ENDPOINT}\nTimeout ${T.TIMEOUT.min}–${T.TIMEOUT.max} giây`;
+            const err = document.createElement('div');
+            err.className = 'pt-err';
+            const ok = document.createElement('button');
+            ok.className = 'pt-ok';
+            ok.textContent = 'Lưu';
+            const cancel = document.createElement('button');
+            cancel.textContent = 'Hủy';
+            const btns = document.createElement('div');
+            btns.className = 'pt-btns';
+            btns.append(cancel, ok);
+            dlg.append(h, mk('Endpoint', ep), ep, mk('Timeout (giây)', to), to, note, err, btns);
+            modal.append(dlg);
+            const close = (v) => { modal.remove(); resolve(v); };
+            const save = async () => {
+                const endpoint = ep.value.trim(), timeout = Number(to.value);
+                if (!/^https?:\/\/\S+$/i.test(endpoint)) return (err.textContent = 'Endpoint phải là URL http(s)://');
+                if (!(timeout >= T.TIMEOUT.min && timeout <= T.TIMEOUT.max)) return (err.textContent = `Timeout phải từ ${T.TIMEOUT.min} đến ${T.TIMEOUT.max} giây`);
+                ok.disabled = true;
+                err.textContent = '';
+                try {
+                    const r = await fetch(SG_URL('/translate-config'), { method: 'POST', body: JSON.stringify({ endpoint, timeout }) });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+                    tcfg = T.normConfig(d);
+                    close(true);
+                } catch (e) { err.textContent = 'Không lưu được: ' + e.message; ok.disabled = false; }
+            };
+            ok.addEventListener('click', save);
+            cancel.addEventListener('click', () => close(false));
+            modal.addEventListener('click', (e) => { if (e.target === modal) close(false); });
+            for (const ev of ['keydown', 'keyup', 'keypress']) modal.addEventListener(ev, (e) => {
+                e.stopPropagation(); // Claude's type-anywhere handler must not take these keys
+                if (ev !== 'keydown' || e.isComposing) return;
+                if (e.key === 'Escape') { e.preventDefault(); close(false); } else if (e.key === 'Enter') { e.preventDefault(); save(); }
+            });
+            if (!SG_PORT) { err.textContent = 'Chưa có suggest server (mở workspace, Reload Window): không lưu được'; ok.disabled = true; }
+            document.body.append(modal);
+            ep.focus();
+        });
+    }
     // const SG_HINT = SG_PORT ? 'Tự điền file / hàm / đường dẫn nhắc trong prompt (sửa tay được; xoá trống = tự điền lại)'
     //     : 'Chưa có suggest server: mở panel Claude mới (hoặc Reload Window)';
     // ctxAuto stays true now that the context cannot be typed by hand (was false while the box held manual text).
@@ -285,7 +376,7 @@
         if (inflight) inflight.abort();
         const ctrl = inflight = new AbortController();
         try {
-            const r = await T.translate(vi, { cache, signal: ctrl.signal });
+            const r = await T.translate(vi, topts({ cache, signal: ctrl.signal }));
             if (my !== seq) return; // newer keystrokes started another run
             last = { vi, en: r.text };
             writePrompt(r.text, false);
@@ -304,7 +395,7 @@
     ta.addEventListener('focus', () => {
         if (!translateOn || Date.now() - warmed < 60000) return;
         warmed = Date.now();
-        T.translate('xin chào', { cache }).catch(() => {});
+        T.translate('xin chào', topts({ cache })).catch(() => {});
     });
 
     // Enter = send once the translation of the box's current text has arrived (last.vi === box, non-empty English).
@@ -349,10 +440,12 @@
         setStatus('');
         timer = setTimeout(run, DELAY);
     });
-    // Switching the option re-fills the prompt from the box text in the new mode.
-    sw.addEventListener('change', () => {
-        translateOn = sw.checked;
-        store('pt-translate', translateOn ? '1' : '0');
+    // Switching the option re-fills the prompt from the box text in the new mode. On = popup first (endpoint + timeout);
+    // cancelled / not saved -> stays Off.
+    let asking = false;
+    const setTranslate = (on, focus = true) => {
+        translateOn = sw.checked = on;
+        store('pt-translate-on', on ? '1' : '0');
         ta.placeholder = translateOn ? PLACEHOLDER.on : PLACEHOLDER.off;
         clearTimeout(timer);
         if (inflight) { inflight.abort(); inflight = null; }
@@ -360,8 +453,21 @@
         pending = null;
         setStatus('');
         if (ta.value.trim()) run();
-        ta.focus();
+        if (on) scanReplies();
+        if (focus) ta.focus();
+    };
+    sw.addEventListener('change', async () => {
+        if (!sw.checked) return setTranslate(false);
+        sw.checked = false; // On only once the popup is saved
+        if (asking) return;
+        asking = true;
+        try {
+            await loadCfg().catch(() => {});
+            if (await askConfig()) setTranslate(true);
+        } finally { asking = false; }
     });
+    // Stored On (earlier session): needs a saved endpoint, else Off.
+    if (translateOn) loadCfg().then((c) => { if (!c.endpoint) setTranslate(false, false); }, () => setTranslate(false, false));
     ta.addEventListener('compositionend', () => {
         if (!wantSend) return;
         wantSend = false;
@@ -579,6 +685,7 @@
 
     async function renderReply(span) {
         const st = replies.get(span);
+        if (!translateOn) return; // Dịch Off: nothing leaves the machine
         const txt = span.textContent;
         if (!st || !span.isConnected || txt !== st.seen || txt === st.done) return;
         const clone = span.cloneNode(true);
@@ -589,7 +696,7 @@
         if (!runs.length) { st.done = txt; st.empty = true; if (st.out) st.out.remove(); return; }
         const out = document.createDocumentFragment();
         try {
-            const r = await T.translate(runs.map((x) => x.text).join('\n'), { cache: viCache, sl: 'auto', tl: 'vi' });
+            const r = await T.translate(runs.map((x) => x.text).join('\n'), topts({ cache: viCache, sl: 'auto', tl: 'vi' }));
             const lines = r.text.split('\n');
             if (lines.length !== runs.length) throw new Error('số dòng dịch không khớp');
             // sl=auto returns a line Google detects as Vietnamese unchanged: nothing translated -> no VI box.
@@ -658,6 +765,7 @@
     // older blocks get a collapsed box, translated on demand when its label is clicked.
     let newest = null;
     function scanReplies() {
+        if (!translateOn) return; // Dịch Off: no reply translation boxes
         const spans = [...document.querySelectorAll(`${MSG} span[class*="root_"]`)].filter((s) => replies.has(s) || isMarkdown(s)); // known blocks: no re-test
         const last = spans[spans.length - 1] || null;
         if (last !== newest && newest && replies.has(newest)) clearTimeout(replies.get(newest).timer);

@@ -15,7 +15,6 @@ is covered by tests/run.py (P95 of every hook on fixtures).
 Transcripts read through tools/pc_claude.py (main sessions of this project, last --days days).
 """
 import json
-import os
 import re
 import sys
 import time

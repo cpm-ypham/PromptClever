@@ -65,6 +65,8 @@ def merge_extra(name, text):
         end = text.find('\n---', 3)
         head = '\n'.join(desc if ln.startswith('description:') else ln for ln in text[:end].split('\n'))
         text = head + text[end:]
+    if not extra.strip():  # description-only project part (e.g. trigger phrases in the project's language)
+        return text
     return text.rstrip('\n') + '\n\n' + extra.rstrip('\n') + '\n'
 
 

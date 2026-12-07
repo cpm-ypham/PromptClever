@@ -6,7 +6,7 @@ When the Grep pattern (or the pattern of a shell grep / rg / Select-String) is o
 language key, table, `table.column`) or one route (`setting/tool/log`), this hook runs
 `where.py <term>` and adds its first MAX_LINES lines to Claude's context, so follow-up greps for callers are not needed.
 Nothing is denied and the grep result is untouched (where.py does not index free text; accuracy stays with the grep).
-Silent when: where.py finds nothing named so, the search is in vendor / .tmp / config `where.hint_skip` (regex of
+Off unless config `where.hint: true` (opt-in: it adds ~0.7 s per grep, P95 1.5 s). Silent when: where.py finds nothing named so, the search is in vendor / .tmp / config `where.hint_skip` (regex of
 paths, e.g. a read-only sibling repo), the command already runs where.py,
 or this term was hinted before in the session (state: .tmp/where-hint.json). Never fails the tool call.
 Replay over past transcripts: `python .claude/hooks/promptclever-where-hint.py --replay [--last N]` (hit rate, ms per lookup).
@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT / '.claude/promptclever/tools'))
 try:
     import pc_config
 except ImportError:  # core missing (its own repo): no hint, never an error on the tool call
+    sys.exit(0)
+if pc_config.get('where.hint') is not True and '--replay' not in sys.argv:  # opt-in: ~0.7 s avg per grep (MEASUREMENTS.md)
     sys.exit(0)
 _extra = pc_config.get('where.hint_skip')  # project paths never hinted (regex), e.g. a read-only v1 repo
 EXTRA_SKIP = re.compile(_extra, re.I) if _extra else None

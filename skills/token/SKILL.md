@@ -1,6 +1,6 @@
 ---
 name: token
-description: Analyse the Claude Code token log of this project (last N days, main agent + subagents) and give a short report — where the money goes, 3–5 concrete actions ranked by $ saved (when to /clear, which files / commands bloat the context, idle breaks, output size, baseline context, subagents, wasted calls), trend vs the previous run, plan quota; plus a stored history table per day / week / month (sessions, prompts, calls, $ per token type). Use when asked "chi phí tuần trước", "thống kê token theo tuần / ngày / tháng", "số phiên, số lượt chat", "phân tích token", "tối ưu token", "tốn token quá", "báo cáo chi phí", "token log", or weekly.
+description: Analyse the Claude Code token log of this project (last N days, main agent + subagents) and give a short report — where the money goes, 3–5 concrete actions ranked by $ saved (when to /clear, which files / commands bloat the context, idle breaks, output size, baseline context, subagents, wasted calls), trend vs the previous run, plan quota; plus a stored history table per day / week / month (sessions, prompts, calls, $ per token type). Use when asked "cost last week", "token stats per week / day / month", "number of sessions, prompts", "analyse tokens", "optimise tokens", "too many tokens", "cost report", "token log", or weekly.
 ---
 
 # /token

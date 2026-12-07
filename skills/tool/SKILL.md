@@ -1,6 +1,6 @@
 ---
 name: tool
-description: Count how often each Claude Code tool (Bash, Read, Edit, Grep, Write, Agent, Skill …) was used in this project and what it cost — calls, errors, tool time (total / median / p90 / slowest calls), tokens each call adds to the context, tokens carried by later calls, API-equivalent $ — per tool and per label (command, file, skill), main agent + subagents. Use when asked "thống kê tool", "tool nào tốn nhất", "số lần dùng tool", "tool tốn thời gian / token", or to check a hook / habit change on tool use.
+description: Count how often each Claude Code tool (Bash, Read, Edit, Grep, Write, Agent, Skill …) was used in this project and what it cost — calls, errors, tool time (total / median / p90 / slowest calls), tokens each call adds to the context, tokens carried by later calls, API-equivalent $ — per tool and per label (command, file, skill), main agent + subagents. Use when asked "tool stats", "which tool costs most", "how often is each tool used", "tool time / tokens", or to check a hook / habit change on tool use.
 ---
 
 # /tool

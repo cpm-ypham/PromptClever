@@ -8,6 +8,9 @@ origin; exits when its stdin closes (the extension host is gone).
 
   GET  /ping              -> {"ok", "root", "ready", "files", "symbols", "providers"}
   POST /suggest  {"text"} -> {"text": "<lines for the prompt>", "items": [...], "ms", "ready", "pending"}
+  GET  /translate-config  -> {"endpoint", "timeout", "file"}  (the "Dịch" switch: ../../pc_prompt-translate.json)
+  POST /translate-config {"endpoint", "timeout"} -> saved config (http(s) URL, timeout 1-5 s) or 400 {"error"}
+  POST /translate {"q": [...], "sl", "tl"} -> {"body": <response of the configured endpoint>} (never a caller URL)
 (no HTTP route runs provider commands with caller-given arguments: the CLI --where below is the only way)
 
 Only exact names from the text are looked up, never prose words: paths / file names (`a/b/c`, `x.php`, route-like
@@ -40,7 +43,10 @@ import threading
 import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.request import urlopen
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
 
 SKIP_DIRS = {'.git', 'node_modules', 'vendor', 'dist', 'build', '__pycache__', '.tmp', '.venv', 'venv',
              'cache', 'storage', '.idea', '.vscode'}
@@ -604,6 +610,79 @@ class Index:
         return out[:OUT_LINES]
 
 
+# Translation endpoint of the panel's "Dịch" switch (no default: the text leaves the machine; the user sets it in the popup).
+# File in the PromptClever folder (gitignored), shared with translate.js (Node side reads it directly).
+TRANSLATE_CONFIG = Path(__file__).resolve().parents[2] / 'pc_prompt-translate.json'
+TIMEOUT_DEF, TIMEOUT_MIN, TIMEOUT_MAX = 3, 1, 5  # s, same as TIMEOUT of translate.js
+
+
+def norm_translate_config(c):
+    c = c if isinstance(c, dict) else {}
+    endpoint = str(c.get('endpoint') or '').strip()
+    try:
+        timeout = float(c.get('timeout'))
+    except (TypeError, ValueError):
+        timeout = 0
+    if not timeout > 0:
+        timeout = TIMEOUT_DEF
+    timeout = min(TIMEOUT_MAX, max(TIMEOUT_MIN, timeout))
+    ok = re.match(r'https?://\S+$', endpoint, re.I) and len(endpoint) <= 500
+    return {'endpoint': endpoint if ok else '', 'timeout': int(timeout) if timeout == int(timeout) else timeout}
+
+
+def translate_config():
+    try:
+        return norm_translate_config(json.loads(TRANSLATE_CONFIG.read_text(encoding='utf-8')))
+    except (OSError, ValueError):
+        return norm_translate_config(None)
+
+
+def save_translate_config(body):
+    """POST /translate-config {"endpoint", "timeout"}: validated (http(s) URL, timeout 1-5 s), then written."""
+    endpoint = str(body.get('endpoint') or '').strip()
+    try:
+        timeout = float(body.get('timeout'))
+    except (TypeError, ValueError):
+        return 400, {'error': 'timeout phải là số giây'}
+    if not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
+        return 400, {'error': f'timeout phải từ {TIMEOUT_MIN} đến {TIMEOUT_MAX} giây'}
+    cfg = norm_translate_config({'endpoint': endpoint, 'timeout': timeout})
+    if not cfg['endpoint']:
+        return 400, {'error': 'endpoint phải là URL http(s)://'}
+    try:
+        TRANSLATE_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    except OSError as e:
+        return 500, {'error': f'không ghi được {TRANSLATE_CONFIG.name}: {e}'}
+    return 200, dict(cfg, file=str(TRANSLATE_CONFIG))
+
+
+def translate_proxy(body):
+    """POST /translate {"q": [...], "sl", "tl"} -> {"body": <endpoint response text>}: only the configured endpoint
+    (never a caller-given URL), its timeout. The webview CSP needs no endpoint host this way."""
+    cfg = translate_config()
+    if not cfg['endpoint']:
+        return 409, {'error': 'chưa cấu hình endpoint dịch'}
+    qs, sl, tl = body.get('q'), str(body.get('sl') or ''), str(body.get('tl') or '')
+    if not isinstance(qs, list) or not qs or not all(isinstance(q, str) for q in qs):
+        return 400, {'error': 'q'}
+    if not (re.fullmatch(r'[A-Za-z-]{2,10}', sl) and re.fullmatch(r'[A-Za-z-]{2,10}', tl)):
+        return 400, {'error': 'sl / tl'}
+    url = cfg['endpoint'] + ('&' if '?' in cfg['endpoint'] else '?') + urlencode({'sl': sl, 'tl': tl})
+    data = '&'.join('q=' + quote(q, safe='') for q in qs).encode('utf-8')
+    req = Request(url, data=data, method='POST', headers={
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'User-Agent': 'Mozilla/5.0'})
+    try:
+        with urlopen(req, timeout=cfg['timeout']) as r:
+            return 200, {'body': r.read(2_000_000).decode('utf-8', 'replace')}
+    except HTTPError as e:
+        return 502, {'error': f'HTTP {e.code}'}
+    except (URLError, OSError) as e:
+        reason = getattr(e, 'reason', e)
+        if isinstance(reason, TimeoutError) or 'timed out' in str(reason):
+            return 504, {'error': f'quá {cfg["timeout"]}s'}
+        return 502, {'error': str(reason)[:200]}
+
+
 def make_handler(index, port):
     hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
 
@@ -644,6 +723,8 @@ def make_handler(index, port):
             o = self.origin()
             if o is None:
                 return self.reply(403, {'error': 'origin'})
+            if self.path == '/translate-config':
+                return self.reply(200, dict(translate_config(), file=str(TRANSLATE_CONFIG)), o)
             if self.path != '/ping':
                 return self.reply(404, {'error': 'not found'}, o)
             self.reply(200, {'ok': True, 'root': index.root, 'ready': index.ready, 'files': len(index.files),
@@ -653,18 +734,24 @@ def make_handler(index, port):
             o = self.origin()
             if o is None:
                 return self.reply(403, {'error': 'origin'})
-            if self.path != '/suggest':
+            if self.path not in ('/suggest', '/translate', '/translate-config'):
                 return self.reply(404, {'error': 'not found'}, o)
             n = int(self.headers.get('Content-Length') or 0)
             if n > 65536:
                 return self.reply(413, {'error': 'too large'}, o)
             try:
                 body = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
-                text = str(body.get('text', ''))
-                en = str(body.get('en', '') or '')
-            except (ValueError, AttributeError):
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
                 return self.reply(400, {'error': 'json'}, o)
-            self.reply(200, index.suggest(text, en=en), o)
+            if self.path == '/translate-config':
+                code, obj = save_translate_config(body)
+                return self.reply(code, obj, o)
+            if self.path == '/translate':
+                code, obj = translate_proxy(body)
+                return self.reply(code, obj, o)
+            self.reply(200, index.suggest(str(body.get('text', '')), en=str(body.get('en', '') or '')), o)
 
         def log_message(self, *a):
             pass

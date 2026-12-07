@@ -1,12 +1,12 @@
 # Prompt Translate (VI → EN)
 
 VS Code extension (also Antigravity, Cursor, Windsurf and other VS Code forks): translate a Vietnamese prompt to English before sending it to Claude Code.
-Script + Google Translate only (free endpoint, no key, no AI tokens). No dependencies, no build step.
+Script + a translation endpoint the user sets (Google `translate_a` format, e.g. the free one, no key, no AI tokens; translation Off until set). No dependencies, no build step.
 
 > **Experimental, not installed by default — read before installing.** This extension patches Claude Code's own
 > extension files (panel script + webview CSP): not a supported extension point, may break on any Claude Code update,
-> may conflict with Anthropic's terms, and lets the logged-in webview connect to Google and `127.0.0.1`.
-> **Everything you type in the box (and replies you translate) is sent to unofficial Google Translate endpoints** —
+> may conflict with Anthropic's terms, and lets the logged-in webview connect to `127.0.0.1`.
+> **With "Dịch" On, everything you type in the box (and replies you translate) is sent to the endpoint you set** (e.g. an unofficial Google Translate one) —
 > do not use it on code you may not share with a third party. `install.js` needs `--accept-risks`;
 > `install.js --uninstall` restores Claude Code's files.
 
@@ -78,10 +78,18 @@ Test: `python suggest_server.py --root . --query "fix renderReply in inject.js"`
 **Drag**: the grip bar on top of the box moves the whole input frame anywhere inside the Claude panel (not outside it: the panel is a webview);
 the frame becomes `position:fixed` in the webview viewport (= the panel); the position is kept in the webview's `localStorage` key `pt-pos2`, re-applied after re-renders / resizes and clamped to the panel; double-click the grip = back to the default place at the bottom.
 
-**Dịch on / off** (toggle switch above the box, green = on, remembered in the webview's `localStorage` key `pt-translate`, default On):
-Off = no Google request; 0.3 s after the last keystroke the box text goes into the prompt as typed, through `filter()` in
-`inject.js` (identity today: the hook point for a prompt filter), and `Enter` sends at once (no ✓ to wait for).
-Switching the option re-fills the prompt from the box text in the new mode. Reply translation blocks are not affected.
+**Dịch on / off** (toggle switch above the box, green = on, remembered in the webview's `localStorage` key `pt-translate-on`, default **Off**):
+Off = no translation request at all (prompt and replies); 0.3 s after the last keystroke the box text goes into the prompt as typed, through `filter()` in
+`inject.js` (identity today: the hook point for a prompt filter), and `Enter` sends at once (no ✓ to wait for); no "Bản dịch VI" blocks.
+Switching it On opens a popup: **Endpoint** (empty; `https://clients5.google.com/translate_a/t?client=dict-chrome-ex` only as a
+suggestion — the text sent there leaves the machine) + **Timeout** (seconds, default 3, 1–5). "Lưu" (Enter) saves it through the suggest
+server to `.claude/promptclever/pc_prompt-translate.json` (`{"endpoint", "timeout"}`, gitignored) and turns the switch On; "Hủy" (Esc,
+click outside) keeps it Off. No suggest server → nothing can be saved, the switch stays Off. A switch stored On whose file has no
+endpoint is set back to Off on load. Switching the option re-fills the prompt from the box text in the new mode.
+Endpoint format (Google `translate_a`): the request is `<endpoint>&sl=..&tl=..` (`?` when the URL has none), POST `q=…`;
+an URL with `/translate_a/single` (gtx) gets one `q` and answers `[[["en","vi"],…]]`, any other one `q` per line and answers
+`["text", …]` / `[["text","vi"], …]`. The webview never calls it directly: `POST /translate` of the suggest server forwards to the
+configured endpoint only (never a URL given by the caller) with its timeout, so the CSP opens `127.0.0.1` only.
 
 ## Vietnamese block below each English reply
 
@@ -100,8 +108,8 @@ Claude's "Copy response" still copies the English original.
 
 How: `claude-patch.js` patches the installed Claude Code extension (every `~/{.vscode,.vscode-insiders,.antigravity-ide,.antigravity,.cursor,.windsurf}/extensions/anthropic.claude-code-*`, i.e. VS Code and its forks; `--undo` / uninstall in one editor unpatches all of them):
 - `webview/index.js` + one block between `/*prompt-translate:start*/ … :end*/` = `translate.js` + `inject.js`;
-- `extension.js`: the webview CSP gets `connect-src https://clients5.google.com https://translate.googleapis.com` (default `'none'` blocks the fetch).
-  Only these two hosts are opened; the CSP anchor must occur exactly once, else nothing is patched and a warning is shown.
+- `extension.js`: the webview CSP gets `connect-src http://127.0.0.1:*` (the suggest server, also the proxy of the translation endpoint; default `'none'` blocks the fetch).
+  Only that host is opened (earlier patches with the two Google hosts are replaced on re-patch, i.e. `install.js --accept-risks`); the CSP anchor must occur exactly once, else nothing is patched and a warning is shown.
 
 Originals are kept as `*.pt-orig` on first patch. On VS Code start the extension re-applies the patch (a Claude Code update installs a fresh
 folder) and offers "Reload Window". Commands "Gắn ô dịch vào Claude Code" / "Gỡ ô dịch khỏi Claude Code" (the latter also sets
@@ -120,7 +128,7 @@ folder) and offers "Reload Window". Commands "Gắn ô dịch vào Claude Code" 
 
 Before translation, code spans are replaced by placeholders and restored after: backticks / fenced code, `{{ }}` / `{% %}`, URLs,
 paths / routes, `$var`, `a->b` / `A::b`, `fn()`, `file.ext`, snake_case, camelCase, `--flag value`. Setting `promptTranslate.maskCode` (default on).
-Prompt text is sent to Google: `clients5.google.com` (dict-chrome-ex) first, then `translate.googleapis.com` (gtx); an endpoint that answers 429 / a non-JSON "Sorry" page (per-IP rate limit) is skipped, the last one that worked is tried first. Text over 4000 chars is split on line boundaries.
+Prompt text is sent only to the endpoint of `pc_prompt-translate.json` (no endpoint → error "chưa cấu hình endpoint dịch", nothing sent; no fallback to another host), aborted after its timeout ("quá Ns"). Text over 4000 chars is split on line boundaries.
 
 ## CLI (same code)
 
