@@ -7,7 +7,7 @@ Project config (.claude/promptclever.json `where`, every key optional):
   css_roots   folders whose .css files join the text scan (CSS classes are in no index)
   show_roots  folders searched for a definition by `--show <name>` (default: text_roots + .claude)
   path_dirs   top folders a printed path may start with (--in / --not / --all filters; .claude always added)
-  area_depth  {top folder: path parts of one area} (default 2: `system/engine`; ftrackv2 app 3: `app/<module>/<kind>`)
+  area_depth  {top folder: path parts of one area} (default 2: `system/engine`; e.g. app 3: `app/<module>/<kind>`)
   ref_skip    paths (from the root) a file-name search skips besides .git / .tmp / vendor / node_modules
 """
 import importlib.util
@@ -20,6 +20,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / 'tools'))  # .claude/promptclever/tools
 import pc_config  # noqa: E402
 import pc_blocks as code_blocks  # noqa: E402  exact blocks per language (--show, --outline, enclosing block)
+SHARED = (code_blocks,)  # imported from here by where_show / where_text and project plugins
 
 ROOT = pc_config.ROOT
 CFG = pc_config.get('where', {}) or {}
@@ -109,7 +110,7 @@ def kept(path, count=1):
 
 def area(rel):
     parts = rel.split('/')
-    return '/'.join(parts[:AREA_DEPTH.get(parts[0], 2)])  # e.g. ftrackv2 app/<module>/<controller|view|…>
+    return '/'.join(parts[:AREA_DEPTH.get(parts[0], 2)])  # e.g. app/<module>/<controller|view|…>
 
 
 FILE_RX = re.compile(r'[\w./-]*\w\.(?:sql|php|py|md|json|html|js|css|txt|sh|ps1|ya?ml|xml|xlsx?|csv)', re.I)

@@ -13,8 +13,8 @@ Works on the top-level entries of .tmp/ only. Never follows links, never leaves 
   delete  : older than --days; backups also need a commit in EVERY repo after the backup date
   rotate  : .tmp/skill-router.log + skill-router/metrics.jsonl lines and skill-router/<session>.json older than 30 days
 """
-import argparse, datetime, glob, json, os, re, shutil, stat, subprocess, sys, time
-from collections import Counter, defaultdict
+import argparse, datetime, json, os, re, shutil, stat, subprocess, sys, time
+from collections import defaultdict
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding='utf-8')

@@ -197,7 +197,7 @@ def main(argv):
                           'payload': {'tool_name': c['tool_name'], 'tool_input': c['tool_input'], 'cwd': '{ROOT}'},
                           'expect': {'decision': 'deny'} if o == 'deny' else {'silent': True}})
     print(f'{len(calls)} call(s) of {n} session(s): ' + ', '.join(f'{k}/{o} {len(v)}' for (k, o), v in sorted(buckets.items())))
-    print(f'history (decision then vs current hook): ' + ', '.join(f'{k} {v}' for k, v in hist.items()))
+    print('history (decision then vs current hook): ' + ', '.join(f'{k} {v}' for k, v in hist.items()))
     print(f'dropped (sanitizing changed the decision, or hook error): {dropped} · kept {len(cases)} case(s)')
     for c in cases[:5]:
         print('  sample:', json.dumps(c['payload']['tool_input'], ensure_ascii=False)[:160])

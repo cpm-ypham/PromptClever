@@ -39,10 +39,10 @@ SUMS = ('prompts', 'calls', 'sub_calls', 'tools', 'cr', 'cw', 'inp', 'out', 'tok
 DEFAULT_COLS = 'sessions,prompts,calls,total,per_day,cr,cw,out,per_prompt'
 ALL_COLS = ('sessions,prompts,calls,sub_calls,tools,days,span,total,per_day,per_prompt,calls_pp,'
             'cr,cw,inp,out,tok_cr,tok_cw,tok_inp,tok_out,sub,opus,sonnet,haiku')
-HEAD = {'sessions': 'Phiên', 'prompts': 'Lượt', 'calls': 'API calls', 'sub_calls': 'Sub calls', 'tools': 'Tool calls',
-        'days': 'Ngày HĐ', 'span': 'Số ngày', 'total': 'Tổng $', 'per_day': '$/ngày', 'per_prompt': '$/lượt',
-        'calls_pp': 'Calls/lượt', 'cr': 'Đọc cache $', 'cw': 'Ghi cache $', 'inp': 'Input $', 'out': 'Output $',
-        'tok_cr': 'Đọc cache M', 'tok_cw': 'Ghi cache M', 'tok_inp': 'Input M', 'tok_out': 'Output M',
+HEAD = {'sessions': 'Sessions', 'prompts': 'Prompts', 'calls': 'API calls', 'sub_calls': 'Sub calls', 'tools': 'Tool calls',
+        'days': 'Active days', 'span': 'Days', 'total': 'Total $', 'per_day': '$/day', 'per_prompt': '$/prompt',
+        'calls_pp': 'Calls/prompt', 'cr': 'Cache read $', 'cw': 'Cache write $', 'inp': 'Input $', 'out': 'Output $',
+        'tok_cr': 'Cache read M', 'tok_cw': 'Cache write M', 'tok_inp': 'Input M', 'tok_out': 'Output M',
         'sub': 'Subagent $', 'opus': 'Opus $', 'sonnet': 'Sonnet $', 'haiku': 'Haiku $'}
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 
@@ -232,11 +232,11 @@ def main():
         print(json.dumps({'first_day': first, 'rows': [{'period': lb, **{c: r[c] for c in cols}} for lb, r in rows]},
                          ensure_ascii=False))
         return
-    print('| Kỳ | ' + ' | '.join(HEAD[c] for c in cols) + ' |')
+    print('| Period | ' + ' | '.join(HEAD[c] for c in cols) + ' |')
     print('|---|' + '---:|' * len(cols))
     for label, r in rows:
         print(f'| {label} | ' + ' | '.join(fmt(c, r[c]) for c in cols) + ' |')
-    print(f'\nDữ liệu từ {first} (giá API, không phải hoá đơn gói) · lưu tại {STORE.relative_to(ROOT).as_posix()}')
+    print(f'\nData since {first} (API prices, not the plan bill) · stored in{STORE.relative_to(ROOT).as_posix()}')
 
 
 if __name__ == '__main__':

@@ -15,7 +15,7 @@ Only exact names from the text are looked up, never prose words: paths / file na
 backticks (or a one-word quote). Each name -> its definitions (file:line) or the files / folders it names.
 
 Providers (project adapters, `.claude/pc_prompt.json` {"providers": ["path/to/module.py", …]}): loaded in-process, index
-kept in memory; each name also goes to them and their answer replaces the generic line (ftrackv2: where.py). They run on one
+kept in memory; each name also goes to them and their answer replaces the generic line (e.g. where.py). They run on one
 worker thread (cached per name until a workspace file changes; names dropped from the prompt are cancelled); /suggest waits
 at most BUDGET s, then returns what it has with "pending": n and the client asks again.
 

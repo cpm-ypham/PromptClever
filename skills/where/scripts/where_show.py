@@ -1,19 +1,16 @@
 """where.py: code of a file without the index — --show (blocks by name), --outline, block / text grep, infra (docs / tools)
 uses, file-name references, inline code of a single definition."""
 import contextlib
-import difflib
-import io
 import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
-import time
 
 import where_core as C  # noqa: F401
-from where_core import *  # noqa: F401,F403  constants, index, shared helpers
+from where_core import (
+    FILE_RX, RG, ROOT, SHOW_ROOTS, code_blocks)
 
 
 # file types without a parser in pc_blocks.py: declaration lines, range = until the next one
@@ -296,7 +293,7 @@ def inline_code(rel, name):
         with contextlib.suppress(Exception):
             show_file(p, [name], INLINE_HEAD)
 REF_EXT = ('.php', '.html', '.js', '.css', '.py', '.md', '.json', '.sh', '.ps1', '.yml', '.yaml', '.txt', '.xml', '.ini')
-REF_SKIP = {'.git', '.tmp', 'vendor', 'node_modules'}  # dir names; + REF_SKIP_REL (ftrackv2: media = uploads, .claude/codebase = generated map)
+REF_SKIP = {'.git', '.tmp', 'vendor', 'node_modules'}  # dir names; + REF_SKIP_REL (e.g. media = uploads, .claude/codebase = generated map)
 REF_SKIP_REL = set(C.CFG.get('ref_skip', []))  # paths from the root (config where.ref_skip)
 
 

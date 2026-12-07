@@ -1,19 +1,13 @@
 """where.py: text pass over code + CSS (COMPLETE / ALSO / TEXT), --and funnel, --not / --in filters."""
-import contextlib
-import difflib
 import io
-import json
-import os
-import pathlib
 import re
-import shutil
 import subprocess
-import sys
-import time
 
 import where_core as C  # noqa: F401
-from where_core import *  # noqa: F401,F403
-from where_show import *  # noqa: F401,F403
+from where_core import (
+    ALSO_FILES, CSS_ROOTS, HIDDEN, KNOWN, PATH_RX, RG, ROOT, TEXT_ROOTS, area, code_blocks, kept)
+from where_show import (
+    file_blocks, label)
 
 
 def rg_hits(term, rx):

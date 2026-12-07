@@ -13,7 +13,6 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import time
 
@@ -30,7 +29,7 @@ UNRESOLVED = ROOT / '.tmp/verify_unresolved.json'  # session → errors left aft
 
 def plugin():
     """Project plugin (config router.plugin, a .py; every function optional): nudge_extra(skill, path) -> text added to a
-    skill nudge · after_verify(touched, metric) -> (text, failed) on Stop once verify.py passed (ftrackv2: /smoke)."""
+    skill nudge · after_verify(touched, metric) -> (text, failed) on Stop once verify.py passed (e.g. /smoke)."""
     import importlib.util
     path = pc_config.get('router.plugin')
     if not path or not (ROOT / path).is_file():
@@ -227,7 +226,7 @@ def on_stop(payload, triggers, state):
                        text=True, encoding='utf-8', errors='replace', timeout=170, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
     out = r.stdout
     if r.returncode == 0:
-        after = getattr(plugin(), 'after_verify', None)  # project checks once verify passed (ftrackv2: /smoke)
+        after = getattr(plugin(), 'after_verify', None)  # project checks once verify passed (e.g. /smoke)
         if after:
             text, failed = after([rel(f) for f in touched], metric)
             out += text

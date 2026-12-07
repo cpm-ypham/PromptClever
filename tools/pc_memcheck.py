@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pc_config  # noqa: E402
 
 MEMORY = pc_config.memory_dir()
-MODULE_GLOBS = pc_config.get('memcheck.module_globs', [])  # folders a project path may also live under (ftrackv2: app/*)
-ROUTE_GLOBS = pc_config.get('memcheck.route_globs', [])  # folders of route files `dir/file` (ftrackv2: app/*/controller)
+MODULE_GLOBS = pc_config.get('memcheck.module_globs', [])  # folders a project path may also live under (e.g. app/*)
+ROUTE_GLOBS = pc_config.get('memcheck.route_globs', [])  # folders of route files `dir/file` (e.g. app/*/controller)
 SCAN_EXT = {'.php', '.py', '.js', '.html', '.twig', '.json', '.md', '.sql', '.css', '.mjs', '.ps1', '.sh'}
 SKIP_DIRS = {'.git', 'node_modules', 'vendor', '.tmp', 'media', '__pycache__', 'storage'}
 TICK = re.compile(r'`([^`\n]+)`')

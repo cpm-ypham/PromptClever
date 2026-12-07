@@ -61,7 +61,7 @@ def main():
              'FIRST finish the user\'s request of this turn, then for each entry: run the command, compare with the baseline '
              'in "say", decide by "then" (keep / tune / remove the change, with doc sync), delete the entry from '
              'reminders.json (data still too thin → move "due" 7 days on instead), and report the numbers in ≤ 3 lines '
-             'under a heading "Đo lại theo lịch".']
+             'under a heading "Scheduled re-measure" (in the user\'s language).']
     for i in due:
         lines.append(f"- [{i.get('id')}] {i.get('say', '')}\n  run: {i.get('run', '')}"
                      + (f"\n  then: {i['then']}" if i.get('then') else ''))

@@ -223,7 +223,7 @@ def avg(items, key):
 
 
 def report(turns):
-    out = ['#  | thời điểm        | sub | gọi | token   | cache đọc | mới    | output | $ API  | giây | prompt',
+    out = ['#  | time             | sub | API | tokens  | cache rd  | new    | output | $ API  | sec  | prompt',
            '---|------------------|-----|-----|---------|-----------|--------|--------|--------|------|-------']
     for n, t in enumerate(turns, 1):
         cr = t['main']['cr'] + t['sub']['cr']
@@ -237,16 +237,16 @@ def report(turns):
     plain = [t for t in turns if not t['subagents']]
     split = [t for t in turns if t['subagents']]
     out.append('')
-    out.append('Tổng hợp            | số lượt | token TB | $ API TB | giây TB')
-    out.append(f"Không sub agent     | {len(plain):<8}| {fmt(avg(plain, 'tokens')):<9}| {avg(plain, 'cost'):<9.3f}| {avg(plain, 'seconds'):.0f}")
-    out.append(f"Có sub agent        | {len(split):<8}| {fmt(avg(split, 'tokens')):<9}| {avg(split, 'cost'):<9.3f}| {avg(split, 'seconds'):.0f}")
+    out.append('Summary             | prompts | avg tok  | avg $API | avg sec')
+    out.append(f"No subagent         | {len(plain):<8}| {fmt(avg(plain, 'tokens')):<9}| {avg(plain, 'cost'):<9.3f}| {avg(plain, 'seconds'):.0f}")
+    out.append(f"With subagent       | {len(split):<8}| {fmt(avg(split, 'tokens')):<9}| {avg(split, 'cost'):<9.3f}| {avg(split, 'seconds'):.0f}")
     for t in split:
         diff = t['cost'] - t['inline_cost']
-        out.append(f"  lượt {turns.index(t) + 1}: đo được ${t['cost']:.3f} (sub agent ${t['sub']['cost']:.3f}, "
-                   f"{t['subagents']} agent, tổng {t['sub_seconds']:.0f}s chạy) · ước tính tự làm ${t['inline_cost']:.3f} "
-                   f"→ chia việc {'tốn thêm' if diff > 0 else 'tiết kiệm'} ${abs(diff):.3f}")
+        out.append(f"  prompt {turns.index(t) + 1}: measured ${t['cost']:.3f} (subagent ${t['sub']['cost']:.3f}, "
+                   f"{t['subagents']} agent(s), {t['sub_seconds']:.0f}s run) · estimated inline ${t['inline_cost']:.3f} "
+                   f"→ delegating {'cost' if diff > 0 else 'saved'} ${abs(diff):.3f}")
     if not split:
-        out.append('  (không có lượt nào dùng sub agent trong khoảng này — tăng --last)')
+        out.append('  (no prompt used a subagent in this range: raise --last)')
     return '\n'.join(out)
 
 

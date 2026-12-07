@@ -413,7 +413,7 @@ SECTION_RE = re.compile(r'^/\*\s*[=#*-]{2,}\s*(.*?)\s*[=#*-]*\s*\*/$', re.S)
 def parse_css(text, line0=1):
     rows, stack, comments = [], [], []
     i, n, line = 0, len(text), line0
-    pre_start, pre_line = 0, line0  # prelude (selector) begins after the last { } ;
+    pre_start = 0  # prelude (selector) begins after the last { } ;
     while i < n:
         c = text[i]
         if c == '\n':

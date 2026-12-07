@@ -5,11 +5,11 @@
   script to the scratchpad and run `python -I <file>`.
 - Bash heredoc `<<WORD` / `<<'WORD'` whose terminator line (WORD alone, column 0; tabs allowed for `<<-`)
   never appears → "unexpected EOF while looking for matching" (2026-11-30).
-- grep / rg / Select-String / findstr (or the Grep tool) on a file of config shell.deny_search (ftrackv2: the schema
+- grep / rg / Select-String / findstr (or the Grep tool) on a file of config shell.deny_search (e.g. the schema
   dumps listed in `.claude/schemas.json`)
   (a name inside a grep pattern is not a path): a table name guessed without
-  the `cpm_` prefix misses → 2–3 retry calls with long SQL output (2026-11-30). Fix: `where.py <table>` (one call:
-  real name, pk, columns, models). Raw SQL still readable by line range (`sed -n a,bp`); v1 project.sql not checked.
+  its prefix misses → 2–3 retry calls with long SQL output (2026-11-30). Fix: `where.py <table>` (one call:
+  real name, pk, columns, models). Raw SQL still readable by line range (`sed -n a,bp`); paths of config `allow` not checked.
 - grep / rg / git grep / Select-String / findstr (or the Grep tool) whose pattern is a declaration keyword (config
   shell.deny_decl: function / def / class / public … ) on code files or a folder: the agent lists the functions of a
   file line by line (transcripts 2026-12: ~1 200 such greps, `function` alone 673 in 155 sessions) instead of one
@@ -66,8 +66,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
 import pc_config  # noqa: E402
 ROOT = pc_config.ROOT_S  # str: pathlib only on the name-search path
 
-# Files never to search (config shell.deny_search): files = list, or files_from = a JSON {name: file} (ftrackv2: the schema
-# dumps of .claude/schemas.json, also indexed by where.py); allow = regex of a command / path that may (ftrackv2: v1);
+# Files never to search (config shell.deny_search): files = list, or files_from = a JSON {name: file} (e.g. the schema
+# dumps of .claude/schemas.json, also indexed by where.py); allow = regex of a command / path that may (e.g. v1);
 # reason = the deny text ({files} = their list).
 DENY = pc_config.get('shell.deny_search', {}) or {}
 try:

@@ -23,19 +23,19 @@ if (!roots.length) roots = [path.join(os.homedir(), '.vscode', 'extensions')];
 
 for (const root of editorRoots()) {
     for (const d of fs.readdirSync(root)) {
-        // + the id before the publisher became `promptclever` (2026-12-05), so an update never leaves two copies running
-        if (d.startsWith(prefix) || d.startsWith(`ftrackv2.${pkg.name}-`)) { fs.rmSync(path.join(root, d), { recursive: true, force: true }); console.log('removed', path.join(root, d)); }
+        // older versions of ours, so an update never leaves two copies running
+        if (d.startsWith(prefix)) { fs.rmSync(path.join(root, d), { recursive: true, force: true }); console.log('removed', path.join(root, d)); }
     }
 }
 
 // The editor lists installed extensions in extensions.json; an entry of ours whose folder is gone
-// (removed above, or the pre-`promptclever` id) makes it warn "Unable to read file …/package.json" on every start.
+// (removed above) makes it warn "Unable to read file …/package.json" on every start.
 function pruneRegistry(root) {
     const file = path.join(root, 'extensions.json');
     let list;
     try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return; }
     if (!Array.isArray(list)) return;
-    const ours = (id) => id === `${pkg.publisher}.${pkg.name}` || id === `ftrackv2.${pkg.name}`;
+    const ours = (id) => id === `${pkg.publisher}.${pkg.name}`;
     const kept = list.filter((e) => !(e && e.identifier && ours(String(e.identifier.id).toLowerCase())
         && !fs.existsSync(path.join(root, e.relativeLocation || ''))));
     if (kept.length === list.length) return;

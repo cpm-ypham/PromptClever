@@ -1,9 +1,9 @@
 """Project map (skill /where): where a name is defined and used — file names, the agent's own code (.claude), a text
-scan of code + CSS with the enclosing block — plus the answer kinds of the project's plugin (ftrackv2: tables + column
+scan of code + CSS with the enclosing block — plus the answer kinds of the project's plugin (e.g. tables + column
 readers / writers, models, system classes, routes, config / language keys, v1 port status).
 
   python .claude/promptclever/skills/where/scripts/where.py <term> [--full] [--all [--all]] [--in <path prefix>]  # term forms: see SKILL.md;
-        # --full = plugin detail (ftrackv2 table: all models + callers); --all = no list is cut (rename / delete), but a
+        # --full = plugin detail (e.g. a table: all models + callers); --all = no list is cut (rename / delete), but a
         # name in > ALL_CAP files is printed grouped per area + how to narrow; --all --all = every file anyway;
         # --in app/project/view = only lines of files under that prefix
         # funnel: --not <file|dir>[,…] = drop wrong candidates BEFORE lists are cut; hits a dropped file still holds for this
@@ -17,25 +17,27 @@ readers / writers, models, system classes, routes, config / language keys, v1 po
                                                  # whole block: exact parser bounds (pc_blocks.py); --head N = first N lines;
                                                  # no block named so → text: every line containing it, inside its enclosing block (> marks the hit)
   python .claude/promptclever/skills/where/scripts/where.py --rebuild         # force a new project map (plugin)
-  python .claude/promptclever/skills/where/scripts/where.py --<command> …     # plugin commands (ftrackv2: --unused [module], --v1 [prefix], --flow <route>, --registry)
+  python .claude/promptclever/skills/where/scripts/where.py --<command> …     # plugin commands (e.g. --unused [module], --v1 [prefix], --flow <route>, --registry)
 
 Project plugin = config where.plugin of .claude/promptclever.json (a .py; see where_core.py for the other keys), every
 function optional: sources() / is_source(rel) / load(force) (the map, cached by the plugin), merge_args(args) → args,
 pre_answer(idx, term) → term or None (answered), answer_map(idx, term) → (found, end note or None = run the text pass),
 command(idx, args) → True when handled, close_names(idx, term) → names for `nothing named`, TEXT_SKIP_SLASH (why a
-name with `/` gets no text pass). ftrackv2: .claude/tools/where/where_project.py.
+name with `/` gets no text pass). e.g. .claude/tools/where/where_project.py.
 """
 
 import contextlib
-import difflib  # noqa: F401
 import io
 import re
 import sys
 
 import where_core as C  # noqa: E402
-from where_core import *  # noqa: F401,F403  re-exported: providers import where as one module
-from where_show import *  # noqa: F401,F403
-from where_text import *  # noqa: F401,F403
+from where_core import (
+    ALL_CAP, FILE_RX, HIDDEN, KNOWN, PATH_RX, area)
+from where_show import (
+    outline, show, show_file_refs, show_infra)
+from where_text import (
+    in_scope, print_hidden, show_and, show_text)
 from where_text import _Tee  # noqa: F401
 
 P = C.plugin()
@@ -127,7 +129,7 @@ def main():
 
 def answer(idx, term):
     """Everything the map knows about one term, then the text pass (COMPLETE / ALSO) or the text fallback (TEXT).
-    A file name (`x.sql`, `a/b.php`) → show_file_refs only. The plugin's pre_answer may answer alone (ftrackv2: route query)."""
+    A file name (`x.sql`, `a/b.php`) → show_file_refs only. The plugin's pre_answer may answer alone (e.g. route query)."""
     if hasattr(P, 'pre_answer'):
         term = P.pre_answer(idx, term)
         if term is None:

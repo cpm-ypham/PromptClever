@@ -86,7 +86,7 @@ def session(path, since):
     # carried tool results + re-reads (tool_use / tool_result pairs of the main agent)
     steps, results = steps_of(rows)
     by_ts = sorted(main, key=lambda c: c['ts'])
-    uses, read_seen, n_step = {}, {}, 0
+    uses, read_seen = {}, {}
     for r in rows:
         msg = r.get('message') or {}
         if r.get('type') == 'assistant' and not r.get('isSidechain') and r.get('timestamp', '') >= since:

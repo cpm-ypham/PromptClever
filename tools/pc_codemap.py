@@ -20,7 +20,7 @@ Config JSON: {"out": ".claude/codebase", "version": 1, "default": [scope …], "
   "root_dirs": [[entry, scope] …], "root_optional": [[entry, scope] …], "top_files": [..]}
 
 Plugin (Python): subclass CodeMap, override scope_def() / describe() and the refs hooks (refs_scopes, refs_wanted, file_refs,
-refs_meta, refs_path) for per-file cross-reference facts written next to the map; call main(argv). Example: ftrackv2
+refs_meta, refs_path) for per-file cross-reference facts written next to the map; call main(argv). Example: a project's
 .claude/tools/codebase.py. Maps are for locating files only; the file itself is still Read for its content.
 """
 import json
