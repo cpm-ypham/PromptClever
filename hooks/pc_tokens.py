@@ -20,7 +20,8 @@ HANDOFF_TOKENS = 2_000       # .tmp/handoff.md injected after /clear (~6 KB)
 COLD_MIN = 20_000            # cache a fresh session must write at least (project rules + CLAUDE.md)
 MIN_CALLS_PER_TURN = 3       # never assume fewer remaining calls than this
 CTX_CLEAR = 130_000          # context of the last call at / above this → CLEAR_HINT even before break-even (break-even alone fired ~180-200k); 2026-12-01 replay of 7 days: 100-120k best (+2-3.3%), 150k +1.2-1.8%
-IDLE_HINT_MIN = 30_000       # cache re-written after a break worth a "cache expired" hint
+IDLE_HINT_MIN = 30_000       # cache re-written after a break worth a "cache expired" hint / an idle_block
+IDLE_OVERRIDE_S = 900        # idle_block: the same session re-submitting within this passes (user keeps the session)
 WINDOW_H = 5                 # plan usage window (hours)
 WARN_PCT = 80                # 5 h window used % that gets a ⚠️
 import pc_config  # noqa: E402  project config (.claude/promptclever.json `tokens`)
@@ -34,6 +35,7 @@ CLEAR_HINT = '🔴⚠️ /clear NOW: re-reading the cache costs more than a fres
 ROUTER_WAIT_S = 170          # auto /clear waits this long for pc_router.py's /verify (hook timeout 180 in settings.json)
 STARTED = __import__('time').time()  # Stop hook start (router_blocked)
 AUTO_CLEAR = False          # on CLEAR_HINT: open a new tab with the handoff (auto /clear), once per session; off 2026-12-07 (user): warning only
+IDLE_STATE = RATE_FILE.parent / 'idle_block.json'  # per session: time of the last idle_block (override window)
 AUTO_DONE = RATE_FILE.parent / 'auto_clear_done.json'  # session ids already moved to a new tab
 AUTO_PROMPT = pc_config.get('tokens.auto_prompt') or 'What were we working on?'  # typed into the new conversation
 AUTO_HOLD = RATE_FILE.parent / 'auto_clear_hold.json'  # .tmp/auto_clear_hold.json: per session, last "⏸ No auto /clear yet" reasons (shown once)
@@ -164,6 +166,43 @@ def idle_hint(rows, ttl):
     if gap <= ttl or cw < IDLE_HINT_MIN:
         return ''
     return f'💡 {gap:.0f} min break → cache expired, {fmt(cw)} tokens written again; before a break over {ttl} min, /clear first'
+
+
+def idle_block(transcript, session_id, prompt=''):
+    """UserPromptSubmit (called by pc_reminder.py): the previous answer is older than the cache TTL (60 min for a 1h
+    write, else 5) and the context exceeds a fresh start (first call + handoff) by ≥ IDLE_HINT_MIN → reason text to
+    block the prompt (no API call, no cache re-write): /clear, the handoff loads itself. The same session submitting
+    again within IDLE_OVERRIDE_S of a block passes (the user chose to continue). Otherwise ''."""
+    import time
+    from pc_costbench import parse_ts
+    rows = read_lines(transcript)
+    calls = main_calls(rows)
+    prev = next((parse_ts(r.get('timestamp', '')) for r in reversed(rows) if r.get('type') == 'assistant'), None)
+    if len(calls) < 2 or not prev:
+        return ''
+    ttl = 60 if calls[-1]['h1'] else 5
+    gap = (datetime.now(timezone.utc) - prev).total_seconds() / 60
+    extra = calls[-1]['ctx'] - calls[0]['ctx'] - HANDOFF_TOKENS
+    if gap <= ttl or extra < IDLE_HINT_MIN:
+        return ''
+    try:
+        state = json.loads(IDLE_STATE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    now = time.time()
+    if now - state.get(session_id, 0) <= IDLE_OVERRIDE_S:
+        return ''
+    state = {k: v for k, v in state.items() if now - v <= IDLE_OVERRIDE_S}
+    state[session_id] = now
+    try:
+        IDLE_STATE.write_text(json.dumps(state), encoding='utf-8')
+    except OSError:
+        pass
+    short = prompt.strip()
+    short = short if len(short) <= 300 else short[:300] + '…'
+    return (f'⏸ {gap:.0f} min break > cache TTL {ttl} min: continuing re-writes {fmt(calls[-1]["ctx"])} tokens. '
+            f'/clear, then send the prompt again (the handoff loads itself). Send it here again to continue this session.'
+            + (f'\nPrompt: {short}' if short else ''))
 
 
 def save_rate_limits():

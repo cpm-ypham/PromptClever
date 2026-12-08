@@ -8,6 +8,10 @@ The user never has to remember or type anything. The agent adds an entry when it
 re-measure later. Silent otherwise (no tokens). Prompts that are not the user's (task notifications, messages from
 other sessions) are skipped.
 
+Idle block: pc_tokens.idle_block — previous answer older than the cache TTL (60 / 5 min) and context ≥ IDLE_HINT_MIN
+above a fresh start → the prompt is blocked (no cache re-write), the reason says /clear (handoff loads itself);
+the same prompt sent again within 15 min passes. State .tmp/idle_block.json.
+
 Prompt log: every user prompt is also recorded in the skill-router state (pc_router.log_prompt: last 5 prompts for
 the Stop miss log, typed /skill → metric `use` for /skill-report). The only UserPromptSubmit writer of that state.
 """
@@ -46,6 +50,16 @@ def main():
     if prompt.lstrip().startswith(NOT_USER):
         return
     record_prompt(payload, prompt.lstrip())
+    try:  # break longer than the cache TTL → block, /clear with the handoff (pc_tokens.idle_block)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import pc_tokens
+        reason = pc_tokens.idle_block(payload.get('transcript_path') or '', payload.get('session_id') or '', prompt) \
+            if payload.get('transcript_path') else ''
+    except Exception:
+        reason = ''
+    if reason:
+        sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': reason}, ensure_ascii=False).encode('utf-8'))
+        return
     try:
         items = json.loads(SRC.read_text(encoding='utf-8'))
     except (OSError, ValueError):

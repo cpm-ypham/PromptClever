@@ -228,9 +228,12 @@ class Index:
         # .claude/promptclever). Nested repos are then listed in parallel threads, results kept in listing order.
         def start(*args):
             try:
-                # stdin=DEVNULL: on Windows, inheriting the stdin pipe that watch_stdin() blocks on hangs CreateProcess
+                # stdin=DEVNULL: on Windows, inheriting the stdin pipe that watch_stdin() blocks on hangs CreateProcess.
+                # CREATE_NO_WINDOW: the server may run detached (no console, pc_suggest_start.py); a console child
+                # like git would then open a visible window per call.
                 return subprocess.Popen(['git', '-C', base, 'ls-files', *args, '--exclude-standard', '-z'],
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             except OSError:
                 return None
 
