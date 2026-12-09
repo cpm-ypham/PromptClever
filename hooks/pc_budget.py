@@ -9,12 +9,10 @@ failed earlier in the turn (once per turn → Write it to the scratchpad, Edit +
 after a first edit message holding a single Edit when MULTI_READ+ files were Read → send the rest in the next ONE message),
 when a shell-only call follows a successful edit-only call (pc_waste.edit_then_run `editrun`, once per turn → send the
 Edits AND the check / run in ONE message), when a read-only call greps ONE file (Grep path = file, or a shell grep / rg
-with one file argument; once per file per turn → the enclosing blocks of the hits (`where.py --show <file> '<text>'`,
-run by the hook, ≤ SHOW_MAX_LINES lines; longer / no block → the ready command), so the grep-then-Read-range `refile`
-call is not needed), when SERIAL_ESCALATE+ read-only calls in a row went on after the first note
-(once per turn, with their $), when a Read / Grep / Glob / shell result exceeds BIG_RESULT_CHARS (once per tool per
-turn → the smaller way for that tool: where.py --show / --outline, Grep head_limit, `| head`; images skipped; output
-itself untouched), it adds a short note to Claude's context
+with one file argument; once per file per turn → the ready `where.py --show <file> '<text>'` command, so the
+grep-then-Read-range `refile` call is not needed), when a shell result exceeds BIG_RESULT_CHARS (once per tool per
+turn → `| head`, grep, a block or a scratchpad file; output itself untouched; Read / Grep / Glob notes removed
+2026-12-10: no fewer big results after them), it adds a short note to Claude's context
 (additionalContext). Silent otherwise (no tokens spent). The `refile` note (same files right after the last call) is
 once per file set per turn.
 Past turns: .claude/promptclever/tools/pc_waste.py. State: .tmp/call-budget.json (last note per session).
@@ -260,13 +258,6 @@ def main():
                      "in ONE message (parallel calls) or ONE Bash call; a further read only for what those results reveal.")
         state[serial_key] = 1
         save(state)
-    escalate_key = f"serial3:{sid}:{start}"
-    if run >= SERIAL_ESCALATE and not state.get(escalate_key):
-        cost = sum(step_cost(s) for s in steps[-run:])
-        notes.append(f"{run} read-only calls in a row already (${cost:.2f}, each re-reads the whole context): stop, list "
-                     "EVERYTHING still unknown, get it in ONE call; if what you have answers the request, reply now.")
-        state[escalate_key] = 1
-        save(state)
     if n and all(is_read_only(t) for t in steps[-1]['tools']):
         gf = grep_file({'name': name, 'input': inp})
         if gf and ((ROOT / gf[0]).is_file() or Path(gf[0]).is_file()):
@@ -274,13 +265,9 @@ def main():
             if not state.get(grep_key):
                 where = 'python .claude/promptclever/skills/where/scripts/where.py'
                 cmd = f"{where} --show {gf[0]} '{gf[1]}'" if gf[1] else f"{where} --outline {gf[0]}"
-                code = show_blocks(gf[0], gf[1]) if gf[1] else ''
-                if code:  # the next call (Read / sed range around the hits) is not needed any more
-                    notes.append(f"Grep in {Path(gf[0]).name}: enclosing block of each hit (`{cmd}`), "
-                                 f"no Read / sed range needed:\n{code}")
-                else:
-                    notes.append(f"Grep in {Path(gf[0]).name}: code around these hits → ONE call `{cmd}` "
-                                 "(enclosing block of each hit), not a Read / sed range in the next call.")
+                # code block inlined + second serial note removed 2026-12-10: refile 26→35 %, serial 25→39 % of turns
+                notes.append(f"Grep in {Path(gf[0]).name}: code around these hits → ONE call `{cmd}` "
+                             "(enclosing block of each hit), not a Read / sed range in the next call.")
                 state[grep_key] = 1
                 save(state)
     if name in EDITS:
