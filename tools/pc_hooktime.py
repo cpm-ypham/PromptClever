@@ -12,6 +12,8 @@ Counted prompts = those with at least one timed hook (older transcripts have no 
 Limit (Claude Code 2.1, checked 2026-12-07): a run is recorded only when the hook printed something, so the fast
 silent path of a hook is missing: per-hook numbers lean slow, per-call / per-prompt sums lean low. The silent path
 is covered by tests/run.py (P95 of every hook on fixtures).
+Budget: per-prompt P95 > config `hooktime.max_prompt_ms` (default 4000) → OVER line. Context: chars each hook added to
+the model (rendered hook output; complete, a silent run adds nothing), per prompt and SessionStart per session.
 Transcripts read through tools/pc_claude.py (main sessions of this project, last --days days).
 """
 import json
@@ -27,7 +29,9 @@ import pc_config  # noqa: E402
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = pc_config.ROOT
-SCRIPT = re.compile(r'([\w.-]+\.(?:py|js|php|sh|ps1))"?((?:\s+[\w-]+)*)')
+MAX_PROMPT_MS = 4000  # hook time a prompt may add (P95); over → hooks without an end-to-end gain go (pc_abbench.py)
+CHARS_PER_TOKEN = 2.4  # same calibration as pc_baseline.py
+SCRIPT =re.compile(r'([\w.-]+\.(?:py|js|php|sh|ps1))"?((?:\s+[\w-]+)*)')
 
 
 def label(cmd):
@@ -78,6 +82,50 @@ def collect(days, only_pc):
     return per_hook, groups, group_turn, turns & timed
 
 
+def context(days, only_pc):
+    """Chars hooks add to the model's context (rendered text of hook_* attachment rows; recorded whenever a hook
+    printed, so complete unlike durationMs): per hook, per prompt, SessionStart per session."""
+    since = time.time() - days * 86400
+    per_hook = defaultdict(list)
+    per_turn = defaultdict(int)
+    start = []
+    for path in pc_claude.transcripts(pc_claude.projects_dir(ROOT)):
+        if path.stat().st_mtime < since:
+            break
+        turn, first = 0, 0
+        rows = pc_claude.read_rows(path, types=('user', 'attachment'))
+        # hook_additional_context rows carry no command: its hook = the hook_success row of the same call whose
+        # stdout holds additionalContext (several → joined label)
+        owner = defaultdict(list)
+        for row in rows:
+            a = row.get('attachment') or {}
+            if a.get('command') and 'additionalContext' in (a.get('stdout') or ''):
+                owner[(a.get('toolUseID'), a.get('hookEvent'))].append(a['command'])
+        for row in rows:
+            if row.get('type') == 'user':
+                if pc_claude.is_prompt(row):
+                    turn += 1
+                    per_turn[(path.stem, turn)] += 0
+                continue
+            a = row.get('attachment') or {}
+            if not str(a.get('type', '')).startswith('hook_'):
+                continue
+            cmds = [a['command']] if a.get('command') else owner.get((a.get('toolUseID'), a.get('hookEvent'))) or ['?']
+            if only_pc and not any('promptclever' in c for c in cmds):
+                continue
+            chars = sum(len(r.get('content') or '') for r in row.get('rendered') or [] if isinstance(r, dict))
+            if not chars:
+                continue
+            per_hook[f"{a.get('hookEvent', '?')}  {' + '.join(sorted({label(c) for c in cmds}))}"].append(chars)
+            if turn:
+                per_turn[(path.stem, turn)] += chars
+            else:
+                first += chars
+        if turn:
+            start.append(first)
+    return per_hook, list(per_turn.values()), start
+
+
 def main(argv):
     days = int(argv[argv.index('--days') + 1]) if '--days' in argv else 14
     only_pc = '--all' not in argv
@@ -100,6 +148,15 @@ def main(argv):
         'per_prompt_ms': {'mean': round(sum(per_turn) / len(per_turn)) if per_turn else 0,
                           'median': pct(per_turn, .5), 'p95': pct(per_turn, .95)},
     }
+    budget = pc_config.get('hooktime.max_prompt_ms', MAX_PROMPT_MS)
+    out['budget_ms'] = budget
+    out['over_budget'] = bool(per_turn) and out['per_prompt_ms']['p95'] > budget
+    c_hook, c_turn, c_start = context(days, only_pc)
+    out['context_chars'] = {
+        'hooks': {k: {'outputs': len(v), 'mean': round(sum(v) / len(v)), 'total': sum(v)} for k, v in sorted(c_hook.items())},
+        'per_prompt': {'prompts': len(c_turn), 'mean': round(sum(c_turn) / len(c_turn)) if c_turn else 0,
+                       'median': pct(c_turn, .5), 'p95': pct(c_turn, .95)},
+        'session_start_median': pct(c_start, .5)}
     if '--json' in argv:
         print(json.dumps(out, indent=1))
         return 0
@@ -117,6 +174,19 @@ def main(argv):
     c, t = out['per_call_ms'], out['per_prompt_ms']
     print(f"\nper tool call (Pre + Post): mean {c['mean']} · median {c['median']} · P95 {c['p95']} ms")
     print(f"per prompt (all hooks of the turn): mean {t['mean']} · median {t['median']} · P95 {t['p95']} ms")
+    print(f"budget {budget} ms / prompt (config hooktime.max_prompt_ms): P95 {t['p95']} ms → "
+          + ('OVER: the slowest hooks above → log mode / async / removed, unless `pc_abbench.py run --arms on,-<hook>` '
+             'shows a clear gain' if out['over_budget'] else 'ok'))
+    cc = out['context_chars']
+    if cc['hooks']:
+        print(f"\nhook context added to the model (chars, ~tokens = chars / {CHARS_PER_TOKEN})   outputs    mean    total")
+        w = max(len(k) for k in cc['hooks'])
+        for k, v in sorted(cc['hooks'].items(), key=lambda kv: -kv[1]['total']):
+            print(f"{k:<{w}}  {v['outputs']:>7}  {v['mean']:>6}  {v['total']:>7}")
+        p = cc['per_prompt']
+        print(f"per prompt: mean {p['mean']} · median {p['median']} · P95 {p['p95']} chars "
+              f"(~{round(p['mean'] / CHARS_PER_TOKEN)} tokens mean, re-read by every later call of the session); "
+              f"SessionStart median {cc['session_start_median']} chars / session")
     return 0
 
 

@@ -16,6 +16,10 @@ readers / writers, models, system classes, routes, config / language keys, v1 po
                                                  # <file>:<name> or <name> alone (definition searched in config where.show_roots);
                                                  # whole block: exact parser bounds (pc_blocks.py); --head N = first N lines;
                                                  # no block named so → text: every line containing it, inside its enclosing block (> marks the hit)
+  python .claude/promptclever/skills/where/scripts/where.py --plan <term> [term …] [--same] [--in <prefix>] [--not …]  # edit plan:
+        # files + lines holding the terms (word match, ripgrep), one Read range per file, and the cheapest call pattern
+        # (≤ PLAN_EDIT_FILES files: ONE Read message → ONE message of every Edit + check → reply = 3 calls; more files,
+        # or > PLAN_SCRIPT_FILES with --same = one mechanical change → a .tmp script with dry run)
   python .claude/promptclever/skills/where/scripts/where.py --rebuild         # map merged again (plugin load(True)); normally never needed
   python .claude/promptclever/skills/where/scripts/where.py --rescan          # every source parsed again (plugin load(2)): slow, only when the plugin asks
   python .claude/promptclever/skills/where/scripts/where.py --<command> …     # plugin commands (e.g. --unused [module], --v1 [prefix], --flow <route>, --registry)
@@ -40,11 +44,60 @@ from where_core import (
 from where_show import (
     outline, show, show_file_refs, show_infra)
 from where_text import (
-    in_scope, print_hidden, show_and, show_text)
+    in_scope, print_hidden, rg_hits, show_and, show_text)
 from where_text import _Tee  # noqa: F401
 
 P = C.plugin()
 BATCH_S = 3  # two CLI map queries this close = parallel tool calls of one message (a dependent call comes later)
+PLAN_EDIT_FILES = 8  # --plan: up to this many files → Edits by hand (one message); more → a .tmp script
+PLAN_SCRIPT_FILES = 5  # --plan --same (one mechanical change): more files than this → a .tmp script
+PLAN_MARGIN = 6  # lines of context around the first / last hit of a file in its Read range
+PLAN_SPAN = 160  # hits of one file spread wider than this → one Read range per cluster
+PLAN_LIST = 30  # files listed; the rest counted
+
+
+def plan(terms, same):
+    """Edit plan: every file + line holding a term (word match; ripgrep, exact lines), Read ranges, call pattern."""
+    files = {}
+    for term in terms:
+        rx = re.compile(r'(?<![\w$-])' + re.escape(term) + r'(?![\w-])')
+        hits = rg_hits(term, rx)
+        if hits is None:
+            print('PLAN needs ripgrep (rg) on PATH')
+            return
+        for rel, rows in hits.items():
+            if (C.IN and not rel.startswith(C.IN)) or any(rel == n or rel.startswith(n + '/') for n in C.NOT):
+                continue
+            lines = [n for n, text in rows if rx.search(text)]
+            if lines:
+                files.setdefault(rel, set()).update(lines)
+    n_lines = sum(len(v) for v in files.values())
+    print(f"PLAN {' '.join(terms)}: {len(files)} file(s), {n_lines} line(s) (word match{', --in ' + C.IN if C.IN else ''})")
+    if not files:
+        print('  nothing to edit: check the term (where.py <term> = its definition / callers)')
+        return
+    for rel in sorted(files, key=lambda f: (-len(files[f]), f))[:PLAN_LIST]:
+        lines = sorted(files[rel])
+        groups, cur = [], [lines[0]]
+        for n in lines[1:]:
+            if n - cur[0] > PLAN_SPAN:
+                groups.append(cur)
+                cur = [n]
+            else:
+                cur.append(n)
+        groups.append(cur)
+        ranges = ' · '.join(f'offset={max(1, g[0] - PLAN_MARGIN)} limit={g[-1] - g[0] + 2 * PLAN_MARGIN + 1}' for g in groups)
+        shown = ','.join(map(str, lines[:12])) + (f',… ({len(lines)})' if len(lines) > 12 else '')
+        print(f'  {rel}  lines {shown}  → Read {ranges}')
+    if len(files) > PLAN_LIST:
+        print(f'  … {len(files) - PLAN_LIST} more file(s) (--in <prefix> / --not <file> to narrow)')
+    if len(files) > PLAN_EDIT_FILES or (same and len(files) > PLAN_SCRIPT_FILES):
+        print(f'STRATEGY script: one change in {len(files)} files → ONE .tmp/ script (dry run → review the diff once → '
+              '--write) + the check in the same call; no per-file Read / Edit. Floor: 3 API calls')
+    else:
+        print('STRATEGY by hand: 1) ONE message: every Read range above (parallel calls) · 2) ONE message: every Edit, '
+              'grouped by file, + the check (php -l / test / /verify) last (calls run in order) · 3) reply. '
+              'Floor: 3 API calls; a further call only for what a check reports')
 
 
 def answer_capped(idx, term, all_n):
@@ -93,6 +146,9 @@ def main(tip=False):
     args = [a for a in argv if a not in ('--full', '--all', '--and')]
     if not args:
         sys.exit(__doc__)
+    if args[0] == '--plan':  # text scan only: no index needed
+        plan([a for a in args[1:] if a != '--same'], '--same' in args)
+        return
     if and_mode:  # text scan only: no index needed
         show_and([a.strip('/') for a in args])
         print_hidden('AND') if not C.NOT or HIDDEN else None

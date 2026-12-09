@@ -158,7 +158,8 @@ def targets(name, inp, cwd):
                 continue
             found = [norm(os.path.join(cwd, t)) if not re.match(r'^([A-Za-z]:|/|~|\$)', t) else norm(t)
                      for t in TOKEN.findall(part)]
-            found = [f for f in found if f]
+            # regex / sed programs (`s/<[^>]+>/ /g`, `\$json\[`) and /dev/null are no paths (scope log 2026-12-09)
+            found = [f for f in found if f and not re.search(r'[\[\]*+?{}^]', f) and not f.endswith('/dev/null')]
             search = bool(SEARCH.search(part))
             if search and not found:  # bare file / folder names relative to cwd, else cwd itself
                 found = [norm(os.path.join(cwd, w)) for w in re.findall(r'''[^\s"'|;&<>()]+''', part)

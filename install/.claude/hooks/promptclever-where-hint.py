@@ -20,8 +20,10 @@ import sys
 import time
 from pathlib import Path
 
+if {s.strip() for s in os.environ.get('PC_SKIP', '').split(',')} & {'all', 'where-hint', 'promptclever-where-hint'}:
+    sys.exit(0)  # arm of tools/pc_abbench.py
 ROOT = Path(__file__).resolve().parents[2]
-WHERE = ROOT / '.claude/promptclever/skills/where/scripts/where.py'
+WHERE =ROOT / '.claude/promptclever/skills/where/scripts/where.py'
 sys.path.insert(0, str(ROOT / '.claude/promptclever/tools'))
 try:
     import pc_config

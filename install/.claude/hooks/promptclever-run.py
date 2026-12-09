@@ -5,13 +5,18 @@ Missing core (repo cloned without it) -> exit 0 silently, so its hooks are skipp
 (a missing script makes python exit 2, which blocks the tool / Stop).
 Present -> runs the script in this process: same argv, stdin, stdout, exit code. A script whose name is a free module
 name runs from its cached bytecode (__pycache__, run_module) instead of being compiled on every call (~5 ms for a
-400-line hook); os.path, not pathlib, keeps start-up light. Env PROMPTCLEVER_CORE = core folder (tests)."""
+400-line hook); os.path, not pathlib, keeps start-up light. Env PROMPTCLEVER_CORE = core folder (tests).
+Env PC_SKIP = `all` or script names (`pc_scope,pc_budget`) -> those exit 0 silently (arms of tools/pc_abbench.py)."""
 import os
 import runpy
 import sys
 
 if len(sys.argv) < 2:
     sys.exit(0)
+if os.environ.get('PC_SKIP'):
+    _base = os.path.splitext(os.path.basename(sys.argv[1]))[0]
+    if {s.strip() for s in os.environ['PC_SKIP'].split(',')} & {'all', _base, _base + '.py'}:
+        sys.exit(0)
 core = os.environ.get('PROMPTCLEVER_CORE') or os.path.join(
     os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'promptclever')
 script = os.path.join(core, *sys.argv[1].replace('\\', '/').split('/'))

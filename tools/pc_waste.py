@@ -18,6 +18,8 @@ Reads the same transcripts as pc_costbench.py and tags each finished turn:
   redo     prompt correcting the previous turn (correction words + a name it edited) → listed apart, not waste
 Waste $ = extra calls x average cost of one call of that turn (estimate).
 Summary line "edit batching": % of edit messages holding a single Edit, turns editing 2+ files sent in ONE message.
+Summary line "edit floor": turns with an edit vs the floor of EDIT_FLOOR API calls (ONE Read message → ONE message of
+every Edit + the check → reply; `where.py --plan` prints it): median calls, % of turns within floor + 1, calls above it.
 
   python .claude/promptclever/tools/pc_waste.py              # last 30 finished turns, worst first
   python .claude/promptclever/tools/pc_waste.py --last 100 --top 15
@@ -55,6 +57,9 @@ CHECK_CMD = re.compile(r'(?:php\S*|\$\w*PHP)\s+-l\b|twig_lint|verify|smoke|git\s
 SEARCH_CMD = re.compile(_PREFIX + r'(?:grep|rg|find|ls|wc|Select-String|\S*python\S*\s+\S*where\.py)')
 READ_CMD = re.compile(_PREFIX + r'(?:sed\s+-n|cat\s|head|tail|Get-Content|\S*python\S*\s+\S*(?:code_blocks|pc_blocks))')
 WORD = re.compile(r'[\w./-]*\w\.\w+|\b\d{2,}\b|[A-Za-z_]\w{3,}')
+
+
+EDIT_FLOOR = 3  # fewest API calls of an edit turn: read batch → every Edit + check → reply
 
 
 def is_read_only(tool):
@@ -386,6 +391,11 @@ def main():
     if msgs:
         print(f"edit batching: {sum(t['edit_single'] for t in turns) * 100 // msgs}% of {msgs} edit messages hold 1 Edit; "
               f"turns editing 2+ files: {len(multi)}, all edits in ONE message: {sum(t['edit_msgs'] == 1 for t in multi)}")
+    edits = sorted(t['calls'] for t in turns if t['edit_msgs'])
+    if edits:
+        within = sum(c <= EDIT_FLOOR + 1 for c in edits)
+        print(f"edit floor ({EDIT_FLOOR} calls): {len(edits)} edit turns, median {edits[len(edits) // 2]} calls, "
+              f"{within * 100 // len(edits)}% within floor + 1, {sum(max(0, c - EDIT_FLOOR) for c in edits)} calls above")
     print()
     for t in sorted(turns, key=lambda t: t['waste'], reverse=True)[:a.top]:
         if not t['extra']:
