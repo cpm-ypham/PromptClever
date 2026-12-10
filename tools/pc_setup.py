@@ -71,9 +71,7 @@ COMMENT = {'.py': '# {}', '.js': '// {}', '.sh': '# {}', '.md': '<!-- {} -->'}
 HOOKS = [
     ('UserPromptSubmit', None, 'hooks/pc_reminder.py', 10),
     ('PreToolUse', 'Bash|PowerShell|Grep', 'hooks/pc_shell.py', None),
-    ('PreToolUse', 'Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell', 'hooks/pc_scope.py', 10),
     ('PostToolUse', 'Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|Skill', 'hooks/pc_router.py tool', 40),
-    ('PostToolUse', None, 'hooks/pc_budget.py', 10),
     ('PostToolUse', 'Grep|Bash|PowerShell', 'hooks/pc_edithint.py', 10),
     ('Stop', None, 'hooks/pc_router.py stop', 180),
     ('Stop', None, 'hooks/pc_tokens.py', 180),

@@ -32,7 +32,7 @@ DEFAULT_CASES = [{'name': 'Read README', 'tool': 'Read', 'file': 'README*'},
                  {'name': 'Bash grep', 'tool': 'Bash', 'input': {'command': 'grep -rn "TODO" . | head'}}]
 BASELINE = ROOT / '.tmp' / 'hook_test.json'
 FROZEN = ROOT / '.tmp' / 'hook_test.transcript.jsonl'
-STATE_FILES = ['.tmp/call-budget.json', '.tmp/codebase-hint.json', '.tmp/where-hint.json']
+STATE_FILES = ['.tmp/codebase-hint.json', '.tmp/where-hint.json']
 # pc_reminder.py prompt log (pc_router.log_prompt): (prompt, last prompt saved or None = nothing saved, skills counted as used)
 CMD = '<command-message>learn</command-message>\n<command-name>/learn</command-name>\n<command-args>x</command-args>'
 PROMPT_CASES = [

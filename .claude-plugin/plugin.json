@@ -1,7 +1,7 @@
 {
   "name": "promptclever",
-  "version": "0.1.9",
-  "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, call budget, shell guard, turn tokens + /clear warning, session handoff, self-measure tools.",
+  "version": "0.1.10",
+  "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, shell guard, turn tokens + /clear warning, session handoff, self-measure tools.",
   "author": {
     "name": "cpm-ypham",
     "url": "https://github.com/cpm-ypham"

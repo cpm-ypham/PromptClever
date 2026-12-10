@@ -4,6 +4,10 @@ Numbers behind each decision: `MEASUREMENTS.md`.
 
 ## 2026-12-10
 
+- **Removed `pc_budget.py` and `pc_scope.py`** (hooks, setup entries, tests, config `scope`). `pc_abbench` 7 Nov–10 Dec:
+  hooks `off` 3.44 tool calls / 4.51 turns per task vs `on` 4.00 / 5.11, score 97.4 % vs 96.6 %; `-pc_budget` 3 calls
+  vs `on` 4, score 100 %; pc_budget was the largest hook context (254k chars / 7 days). `pc_scope` ran in `log` mode
+  only (no effect on the model). Past-turn waste analysis stays in `tools/pc_waste.py`.
 - **pc_budget**: big-result note back to Bash / PowerShell only; the Read / Grep / Glob notes (2026-12-03) did not
   cut later big results of the same tool (replay 200 transcripts: Read 15/34 after the note vs 19/44 before).
 

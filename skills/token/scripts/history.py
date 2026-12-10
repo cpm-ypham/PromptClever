@@ -13,6 +13,7 @@ Columns (--cols, comma list or `all`; default = DEFAULT_COLS):
   tok_cr tok_cw tok_inp tok_out   the same in tokens (M)
   total      $ all       per_day    total / span       per_prompt   total / prompts
   calls_pp   calls per prompt                            sub        $ of subagents
+  tok_pp cr_pp cw_pp out_pp   tokens per prompt (k): all types / cache read / cache write / output
   opus sonnet haiku   $ per model family
 
   python .claude/promptclever/skills/token/scripts/history.py                    # last 6 weeks (Mon–Sun)
@@ -38,11 +39,15 @@ SUMS = ('prompts', 'calls', 'sub_calls', 'tools', 'cr', 'cw', 'inp', 'out', 'tok
         'sub', 'opus', 'sonnet', 'haiku')
 DEFAULT_COLS = 'sessions,prompts,calls,total,per_day,cr,cw,out,per_prompt'
 ALL_COLS = ('sessions,prompts,calls,sub_calls,tools,days,span,total,per_day,per_prompt,calls_pp,'
-            'cr,cw,inp,out,tok_cr,tok_cw,tok_inp,tok_out,sub,opus,sonnet,haiku')
+            'cr,cw,inp,out,tok_cr,tok_cw,tok_inp,tok_out,tok_pp,cr_pp,cw_pp,out_pp,sub,opus,sonnet,haiku')
+PP_COLS = {'tok_pp': ('tok_cr', 'tok_cw', 'tok_inp', 'tok_out'), 'cr_pp': ('tok_cr',), 'cw_pp': ('tok_cw',),
+           'out_pp': ('tok_out',)}
 HEAD = {'sessions': 'Sessions', 'prompts': 'Prompts', 'calls': 'API calls', 'sub_calls': 'Sub calls', 'tools': 'Tool calls',
         'days': 'Active days', 'span': 'Days', 'total': 'Total $', 'per_day': '$/day', 'per_prompt': '$/prompt',
         'calls_pp': 'Calls/prompt', 'cr': 'Cache read $', 'cw': 'Cache write $', 'inp': 'Input $', 'out': 'Output $',
         'tok_cr': 'Cache read M', 'tok_cw': 'Cache write M', 'tok_inp': 'Input M', 'tok_out': 'Output M',
+        'tok_pp': 'Tokens/prompt k', 'cr_pp': 'Cache read/prompt k', 'cw_pp': 'Cache write/prompt k',
+        'out_pp': 'Output/prompt k',
         'sub': 'Subagent $', 'opus': 'Opus $', 'sonnet': 'Sonnet $', 'haiku': 'Haiku $'}
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 
@@ -194,10 +199,14 @@ def aggregate(days, a, b):
     agg.update(sessions=len(sids), days=active, span=max(span, 0), total=total,
                per_day=total / span if span > 0 else 0, per_prompt=total / agg['prompts'] if agg['prompts'] else 0,
                calls_pp=agg['calls'] / agg['prompts'] if agg['prompts'] else 0)
+    for k, parts in PP_COLS.items():
+        agg[k] = sum(agg[p] for p in parts) / agg['prompts'] if agg['prompts'] else 0
     return agg
 
 
 def fmt(k, v):
+    if k in PP_COLS:
+        return f'{v / 1e3:,.1f}'
     if k.startswith('tok_'):
         return f'{v / 1e6:,.1f}'
     if k in ('per_prompt',):

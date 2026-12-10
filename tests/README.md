@@ -45,7 +45,7 @@ ones recorded in the transcripts. Review the file before a commit: it is publish
 | budget | ms | hooks |
 |---|---|---|
 | normal | 50 | pure input checks (pc_shell, pc_reminder, pc_edithint) |
-| fs | 150 | reads files / the transcript tail (pc_scope, pc_budget, pc_router tool) |
+| fs | 150 | reads files / the transcript tail (pc_router tool) |
 | code | 300 | code lookups (where hint) |
 | stop | 2000 | Stop / PreCompact (pc_tokens, pc_router stop, pc_handoff) |
 

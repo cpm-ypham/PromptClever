@@ -11,7 +11,7 @@
     {
       "name": "promptclever",
       "source": "./",
-      "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, call budget, shell guard, turn tokens + /clear warning, session handoff, self-measure tools.",
+      "description": "Guards every step of the Claude Code agent loop and turns each correction into a rule that stays: skill router, shell guard, turn tokens + /clear warning, session handoff, self-measure tools.",
       "category": "productivity",
       "homepage": "https://github.com/cpm-ypham/promptclever",
       "license": "MIT"

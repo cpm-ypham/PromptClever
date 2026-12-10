@@ -6,7 +6,7 @@ Missing core (repo cloned without it) -> exit 0 silently, so its hooks are skipp
 Present -> runs the script in this process: same argv, stdin, stdout, exit code. A script whose name is a free module
 name runs from its cached bytecode (__pycache__, run_module) instead of being compiled on every call (~5 ms for a
 400-line hook); os.path, not pathlib, keeps start-up light. Env PROMPTCLEVER_CORE = core folder (tests).
-Env PC_SKIP = `all` or script names (`pc_scope,pc_budget`) -> those exit 0 silently (arms of tools/pc_abbench.py)."""
+Env PC_SKIP = `all` or script names (`pc_shell,pc_router`) -> those exit 0 silently (arms of tools/pc_abbench.py)."""
 import os
 import runpy
 import sys

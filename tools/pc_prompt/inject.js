@@ -3,7 +3,7 @@
 // Enter = SEND (the prompt's form submit) + empty the VI box and the context box once the send is confirmed (kept when it fails), focus stays in the VI box — only once the translation of the box's
 // current text has arrived (✓); before that Enter only starts the translation and sends nothing;
 // Shift+Enter = new line; Esc = clear the VI box.
-// "Dịch" on/off switch above the box (localStorage 'pt-translate-on', default Off): Off = the box text goes to the prompt as typed, through
+// "Dịch" on/off switch above the box ("on" of pc_prompt-translate.json via suggest_server.py, default Off): Off = the box text goes to the prompt as typed, through
 // filter() (identity for now: the hook point of a later prompt filter), and Enter sends it with no translation wait; no reply translation.
 // Switching it On opens a popup: endpoint (empty, the Google dict URL only as placeholder: text sent there leaves the machine) +
 // timeout (default 3 s, max 5 s), saved by suggest_server.py to pc_prompt-translate.json; requests go through that server.
@@ -547,9 +547,11 @@
     // Switching the option re-fills the prompt from the box text in the new mode. On = popup first (endpoint + timeout);
     // cancelled / not saved -> stays Off.
     let asking = false;
-    const setTranslate = (on, focus = true) => {
+    // persist: also saved as "on" in pc_prompt-translate.json (the webview's localStorage does not survive a VS Code restart).
+    const setTranslate = (on, focus = true, persist = true) => {
         translateOn = sw.checked = on;
         store('pt-translate-on', on ? '1' : '0');
+        if (persist && SG_PORT) sgFetch('/translate-config', { method: 'POST', body: JSON.stringify({ on }) }).catch(() => {});
         ta.placeholder = translateOn ? PLACEHOLDER.on : PLACEHOLDER.off;
         clearTimeout(timer);
         if (inflight) { inflight.abort(); inflight = null; }
@@ -570,8 +572,20 @@
             if (await askConfig()) setTranslate(true);
         } finally { asking = false; }
     });
-    // Stored On (earlier session): needs a saved endpoint, else Off.
-    if (translateOn) loadCfg().then((c) => { if (!c.endpoint) setTranslate(false, false); }, () => setTranslate(false, false));
+    // Start state = "on" of pc_prompt-translate.json (needs a saved endpoint). The server may still be starting
+    // (VS Code just opened): retried for ~15 s; never answered -> Off for this panel, the file is left as is.
+    (async () => {
+        for (let i = 0; SG_PORT && i < 10; i++) {
+            try {
+                const raw = await sgFetch('/translate-config').then((r) => r.json());
+                tcfg = T.normConfig(raw);
+                const on = !!(raw.on && tcfg.endpoint);
+                if (on !== translateOn) setTranslate(on, false, false);
+                return;
+            } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
+        }
+        if (translateOn) setTranslate(false, false, false);
+    })();
     ta.addEventListener('compositionend', () => {
         if (!wantSend) return;
         wantSend = false;
@@ -765,12 +779,13 @@
     };
     // The row is placed (placeUsage) only after an answer with data (never empty / "—" cells while loading) and
     // rebuilt only when that data changed. No data yet (server starting, Anthropic call failed / running) = keep what
-    // is shown, ask again after RETRY_MS (doubling up to USAGE_MS); off (tokens.usage_api false) = row removed, no
+    // is shown, ask again after FAST_MS (doubling up to USAGE_MS: 0.25, 0.5, 1, 2 s … — the server is up ~0.5 s after
+    // VS Code starts, a local request is cheap); off (tokens.usage_api false) = row removed, no
     // polling, checked again only when the panel becomes visible. One request at a time.
-    // First call USAGE_DELAY ms after the panel loads (VS Code start: extension host + suggest server still busy);
+    // First call USAGE_DELAY ms after the panel loads (sgVerify pings the server first);
     // a hidden panel is not asked but re-checked every RETRY_MS (visibilitychange is not reliable in a webview).
-    const RETRY_MS = 5000, USAGE_DELAY = 5000;
-    let usageKey = '', usageTimer = 0, usageBusy = false, usageWait = RETRY_MS, usageStarted = false;
+    const RETRY_MS = 5000, FAST_MS = 250, USAGE_DELAY = 100;
+    let usageKey = '', usageTimer = 0, usageBusy = false, usageWait = FAST_MS, usageStarted = false;
     const nextUsage = (ms) => { clearTimeout(usageTimer); usageTimer = ms ? setTimeout(loadUsage, ms) : 0; };
     function loadUsage() {
         usageStarted = true;
@@ -790,7 +805,7 @@
                 usageRow.replaceChildren(uCell('Session (5hr)', ws.five_hour), uCell('Weekly (7 day)', ws.seven_day));
             }
             placeUsage();
-            usageWait = RETRY_MS;
+            usageWait = FAST_MS;
             nextUsage(USAGE_MS);
         }).catch((e) => {
             box.dataset.ptUsage = 'error: ' + e.message; // visible in the webview DevTools (Elements: .pt-box)

@@ -6,7 +6,7 @@
   python .claude/promptclever/tools/pc_abbench.py report [--run ID|last] [--since YYYY-MM-DD] [--model sonnet] [--json]
 
 Arms (env PC_SKIP read by .claude/hooks/promptclever-run.py, so only the PromptClever hooks change; CLAUDE.md,
-rules, skills and project hooks stay): `on` = every hook · `off` = PC_SKIP=all · `-pc_scope` (any hook script name)
+rules, skills and project hooks stay): `on` = every hook · `off` = PC_SKIP=all · `-pc_shell` (any hook script name)
 = every hook except that one, to judge one hook end to end · `nomd:<id>` = every hook, but the CLAUDE.md lines
 marked `<!-- ab:<id> -->` removed (one instruction judged end to end; forces copies, see --copy).
 run    each task × arm × rep: `claude -p <prompt> --output-format stream-json --verbose --model M --max-budget-usd B`,
@@ -72,6 +72,8 @@ def arm_env(arm):
     env = dict(os.environ)
     env.pop('CLAUDECODE', None)  # a nested claude -p refuses to start inside a Claude Code session otherwise
     env['PC_SKIP'] = 'all' if arm == 'off' else arm[1:] if arm.startswith('-') else ''  # on / nomd:<id> → ''
+    # Inherited CLAUDE_CODE_ENTRYPOINT=claude-vscode made every run start a detached suggest server (never stopped)
+    env['PC_PROMPT_AUTOSTART'] = env['PC_PROMPT_PATCH'] = '0'
     return env
 
 
@@ -351,7 +353,7 @@ def cmd_report(argv):
 
 
 def main(argv):
-    if not argv or argv[0] in ('-h', '--help'):
+    if not argv or '-h' in argv or '--help' in argv:  # `run --help` used to start a full paid run
         print(__doc__)
         return 0
     return {'run': cmd_run, 'ctx': cmd_ctx, 'report': cmd_report}.get(argv[0], lambda a: print(__doc__) or 2)(argv[1:])

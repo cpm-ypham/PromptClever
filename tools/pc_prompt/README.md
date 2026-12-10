@@ -43,8 +43,8 @@ translated before are sent (per-line cache), a new keystroke aborts the running 
 VI box (grows to 150px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused) / Claude's toolbar row
 (+ / clock / model / Auto / send) / usage row = last child of Claude's input frame (re-appended by `mount()` after a re-render, once loaded), 2 columns "Session (5hr)" | "Weekly (7 day)"
 (name + used % / bar, grey / ≥ 70% orange / ≥ 90% red / "Resets at …"; from `suggest_server.py` `GET /usage` = `pc_claude.usage()`, cached 30 s (a request during the
-call gets the last values), first call 10 s after the panel loads, then every 60 s while visible (hidden → re-checked every 5 s), inserted
-only after the first answer with data (no data / HTTP error / server not up yet → retry after 5 s, doubling up to 60 s), DOM rebuilt only on change, no polling while off; shown only with `tokens.usage_api: true` in `.claude/promptclever.json`). Line breaks
+call gets the last values), first call 0.1 s after the panel loads, then every 60 s while visible (hidden → re-checked every 5 s), inserted
+only after the first answer with data (no data / HTTP error / server not up yet → retry after 0.25 s, doubling up to 60 s), DOM rebuilt only on change, no polling while off; shown only with `tokens.usage_api: true` in `.claude/promptclever.json`). Line breaks
 of the box reach the prompt as Shift+Enter breaks (`insertLineBreak`), never joined lines.
 
 **Suggest on / off** (switch right of Dịch, `localStorage` key `pt-suggest`, default Off): On appends the suggestion (kept in a variable, no input box: the text is already in "Final prompt"; the old box is commented out in `inject.js`)
@@ -54,11 +54,14 @@ parallel with the translation) by the local suggest server; a send empties it. E
 ("⏳ chờ gợi ý, xong sẽ tự gửi") then sends.
 
 **Suggest server** (`suggest_server.py`, Python 3 stdlib, no install): the SessionStart hook `tools/pc_suggest_start.py` starts it
-when none listens on the port (detached, `--detach`: runs until killed / reboot; stderr → `.tmp/pc_prompt-suggest.log`), so the usage row,
+when none listens on the port (detached, `--detach`: runs until killed / reboot, each server writes its pid to `~/.pc_prompt-servers.json` (one per workspace); on VS Code start the extension keeps a
+listed one still running with that `--root` and kills every other `suggest_server.py`; every server also exits
+when `suggest_server.py` is edited or its `--root` folder is gone; `pc_abbench.py` sets `PC_PROMPT_AUTOSTART=0`; stderr → `.tmp/pc_prompt-suggest.log`), so the usage row,
 Suggest and translation work with the extension disabled; `extension.js` also starts one per VS Code window on
 `127.0.0.1:<port>` (port = hash of the workspace path, 41000–48999), passes port + token to the panel as `pts=` / `ptk=` in the query of its
 `webview/index.js` URL (computed by the patched `getHtmlForWebview` inside Claude Code itself, same formula, so a panel restored
-before this extension activated has it too; no workspace folder → none, the box says so), restarts it when gone (check every minute; the same workspace in 2 windows
+before this extension activated has it too; no workspace folder → none, the box says so), restarts it when gone (start: token-proving `/ping` of the port first, spawn at once when none answers, stale-process scan afterwards;
+restart ~2.5 s after `suggest_server.py` is edited (fs.watch, the server polls its file every 1 s) or the child exits cleanly; check every minute; the same workspace in 2 windows
 shares one), and the server exits when its stdin closes (extension host gone). Settings: `promptTranslate.suggest` (default true),
 `promptTranslate.python` (default `python` / `python3`). Security: binds 127.0.0.1 only, `Host` must be `127.0.0.1|localhost:<port>`
 (DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); every route but `/ping`
@@ -94,7 +97,7 @@ Test: `python suggest_server.py --root . --query "fix renderReply in inject.js"`
 **Drag**: the grip bar on top of the box moves the whole input frame anywhere inside the Claude panel (not outside it: the panel is a webview);
 the frame becomes `position:fixed` in the webview viewport (= the panel); the position is kept in the webview's `localStorage` key `pt-pos2`, re-applied after re-renders / resizes and clamped to the panel; double-click the grip = back to the default place at the bottom.
 
-**Dịch on / off** (toggle switch above the box, green = on, remembered in the webview's `localStorage` key `pt-translate-on`, default **Off**):
+**Dịch on / off** (toggle switch above the box, green = on, remembered as `"on"` in `pc_prompt-translate.json` through the suggest server, so it survives a VS Code restart; default **Off**):
 Off = no translation request at all (prompt and replies); 0.3 s after the last keystroke the box text goes into the prompt as typed, through `filter()` in
 `inject.js` (identity today: the hook point for a prompt filter), and `Enter` sends at once (no ✓ to wait for); no "Bản dịch VI" blocks.
 Switching it On opens a popup: **Endpoint** (empty; `https://clients5.google.com/translate_a/t?client=dict-chrome-ex` only as a

@@ -11,6 +11,7 @@ PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/token/scripts/analyze.
 
 The script prints a JSON digest (numbers already computed, API list price, not the plan bill) and saves the run to
 `.tmp/token/last.json` (the next run shows it as `previous`). Read it once, then write the report — never paste the JSON.
+Per-transcript facts are cached in `.tmp/token/files.json` (key: file size + mtime): only new / changed transcripts are parsed (≈ 0.3 s warm vs ≈ 3 s cold).
 
 ## History table (per day / week / month)
 
@@ -44,21 +45,29 @@ calls per prompt, $ per model family — full list in `--help`. Show the table a
 
 ## Report (≤ 35 lines)
 
+`token` without slash (+ `--` options) never reaches you: hook `pc_reminder.py` prints this script's output to the user.
+`/token [question]` reaches you: run the script, then answer the question / analyse deeper with the digest and rules below.
+
+Default: run `PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/token/scripts/token_report.py [--days 7] [--weeks 6]`
+(the whole report below, computed, Vietnamese; no digest read) and show its output as printed. Add at most 3 lines only for what
+it cannot know (why a top turn was unusual). The rules below define what the script prints; use them by hand only when asked for a deeper analysis.
+
 1. **Kết luận 1–2 câu**: total $ / ngày, **$ / lượt** (`turn_stats.avg_usd` — the user's key efficiency metric: cost grows with work, $ / lượt shows waste), % quota tuần, the single biggest cause (with its share).
 2. **3–5 lời khuyên, xếp theo $ tiết kiệm**. Each one:
    - the evidence in numbers from the digest (e.g. "44 phiên vượt 150k, max 615k → $96 đọc lại ngữ cảnh"),
    - why it costs (one sentence, in plain words),
    - the concrete action: a habit at a moment ("khi …, làm …"), a command, or the file / setting to change,
    - estimated saving: $ / tuần and ≈ % quota tuần. Say "tối đa" for upper bounds (`long_context`).
-3. **Xu hướng** (when `previous` exists): $ / ngày, $ / lượt (`previous.turn_avg_usd`) and each lever vs last run, one line;
-   for a longer view add `history.py --last 4 --cols prompts,total,per_prompt`.
+3. **Xu hướng** (when `previous` exists): $ / ngày, $ / lượt (`previous.turn_avg_usd`) and each lever vs last run, one line.
+   Then always the weekly table, as printed by
+   `history.py --by week --last 6 --cols prompts,tok_pp,cr_pp,out_pp,calls_pp,per_prompt`, + 1–2 lines: trend of tokens / prompt and its cause (calls / prompt, cache read); flag a partial current week.
 4. **Một việc tôi có thể làm ngay** (optional): a change to a hook threshold, a rule, a tool — only proposed; apply after the user's OK.
 
 Rules:
 - Skip a lever worth < $1 / week or < 2% of the total; never list every key.
-- One small table at most; no raw JSON, no list of timestamps.
+- Besides the weekly table, one small table at most; no raw JSON, no list of timestamps.
 - Advice must be actionable by the user or by me in this repo. Do not advise what a hook already does
-  (auto `/clear` + handoff in `pc_tokens.py`, call budget nudges in `pc_budget.py`) — instead say whether it fired
+  (auto `/clear` + handoff in `pc_tokens.py`) — instead say whether it fired
   enough (e.g. long sessions still exist → threshold too high, or the auto clear was held).
 - Prompts in `top_turns` are the user's own: quote at most a few words to name the turn.
 - Estimates are API-price based; when `quota.fit_*` exists, note whether cache read weighs less in the quota

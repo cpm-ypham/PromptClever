@@ -12,7 +12,7 @@ POST /translate-config and /pc-config also an Origin (the panel only). No token 
 
   GET  /ping[?n=<nonce>]  -> {"ok", "root", "ready", "files", "symbols", "providers"[, "proof": HMAC-SHA256(token, nonce)]}
   POST /suggest  {"text"} -> {"text": "<lines for the prompt>", "items": [...], "ms", "ready", "pending"}
-  GET  /translate-config  -> {"endpoint", "timeout", "file"}  (the "Dịch" switch: ../../pc_prompt-translate.json)
+  GET  /translate-config  -> {"endpoint", "timeout", "on", "file"}  (the "Dịch" switch: ../../pc_prompt-translate.json)
   POST /translate-config {"endpoint", "timeout"} -> saved config (https:// URL, http:// only to 127.0.0.1 / localhost,
                           timeout 1-5 s) or 400 {"error"}
   GET  /pc-config         -> {"text", "file"}  (the panel's ⚙ button: <root>/.claude/promptclever.json as text)
@@ -58,6 +58,18 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
+
+if os.name == 'nt':
+    # Run detached (pc_suggest_start.py: no console), every console child (git, rg, php / python of the providers) would
+    # open its own window on each keystroke: default every Popen of this process to CREATE_NO_WINDOW.
+    _popen_init = subprocess.Popen.__init__
+
+    def _popen_no_window(self, *args, **kw):
+        if not kw.get('creationflags'):
+            kw['creationflags'] = subprocess.CREATE_NO_WINDOW
+        _popen_init(self, *args, **kw)
+
+    subprocess.Popen.__init__ = _popen_no_window
 
 SKIP_DIRS = {'.git', 'node_modules', 'vendor', 'dist', 'build', '__pycache__', '.tmp', '.venv', 'venv',
              'cache', 'storage', '.idea', '.vscode'}
@@ -643,7 +655,8 @@ def norm_translate_config(c):
         timeout = TIMEOUT_DEF
     timeout = min(TIMEOUT_MAX, max(TIMEOUT_MIN, timeout))
     ok = ENDPOINT_RE.fullmatch(endpoint) and len(endpoint) <= 500
-    return {'endpoint': endpoint if ok else '', 'timeout': int(timeout) if timeout == int(timeout) else timeout}
+    return {'endpoint': endpoint if ok else '', 'timeout': int(timeout) if timeout == int(timeout) else timeout,
+            'on': bool(ok and c.get('on'))}  # the "Dịch" switch state, kept across VS Code restarts
 
 
 def translate_config():
@@ -654,7 +667,13 @@ def translate_config():
 
 
 def save_translate_config(body):
-    """POST /translate-config {"endpoint", "timeout"}: validated (ENDPOINT_RE, timeout 1-5 s), then written."""
+    """POST /translate-config {"endpoint", "timeout"[, "on" = true]}: validated (ENDPOINT_RE, timeout 1-5 s), then written.
+    {"on"} alone: only the switch state of the saved config is updated."""
+    if 'endpoint' not in body and 'on' in body:
+        cfg = dict(translate_config(), on=bool(body.get('on')))
+        if cfg['on'] and not cfg['endpoint']:
+            return 400, {'error': 'chưa cấu hình endpoint dịch'}
+        return _write_translate_config(cfg)
     endpoint = str(body.get('endpoint') or '').strip()
     try:
         timeout = float(body.get('timeout'))
@@ -662,9 +681,13 @@ def save_translate_config(body):
         return 400, {'error': 'timeout phải là số giây'}
     if not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
         return 400, {'error': f'timeout phải từ {TIMEOUT_MIN} đến {TIMEOUT_MAX} giây'}
-    cfg = norm_translate_config({'endpoint': endpoint, 'timeout': timeout})
+    cfg = norm_translate_config({'endpoint': endpoint, 'timeout': timeout, 'on': body.get('on', True)})
     if not cfg['endpoint']:
         return 400, {'error': 'endpoint phải là URL https:// (http:// chỉ cho 127.0.0.1 / localhost)'}
+    return _write_translate_config(cfg)
+
+
+def _write_translate_config(cfg):
     try:
         TRANSLATE_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     except OSError as e:
@@ -871,6 +894,30 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
+# Running servers, one per workspace: {"<normcase abs root>": {"pid", "port", "started"}}. Written on start, removed on
+# a clean exit. On VS Code start the extension keeps the listed server of each workspace when that process is still
+# alive with that --root, and kills every other suggest_server.py process (killStale of extension.js).
+SERVERS_FILE = Path.home() / '.pc_prompt-servers.json'
+
+
+def servers_key(root):
+    return os.path.normcase(os.path.abspath(root))
+
+
+def servers_update(fn):
+    try:
+        d = json.loads(SERVERS_FILE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    fn(d)
+    try:
+        SERVERS_FILE.write_text(json.dumps(d, indent=2) + '\n', encoding='utf-8')
+    except OSError:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', default='.')
@@ -924,9 +971,29 @@ def main():
             pass
         srv.shutdown()
 
+    # Exit when this file is edited (the extension's fs.watch / minute check / SessionStart restarts the new code)
+    # or the --root folder is gone (a deleted temp copy: nothing left to serve). Polled every 1 s (2 stat calls).
+    def watch_source():
+        me, root = Path(__file__), Path(a.root)
+        try:
+            m0 = me.stat().st_mtime
+            while True:
+                time.sleep(1)
+                if me.stat().st_mtime != m0 or not root.is_dir():
+                    break
+        except OSError:
+            pass
+        srv.shutdown()
+
     if not a.detach and not sys.stdin.isatty():
         threading.Thread(target=watch_stdin, daemon=True).start()
-    srv.serve_forever()
+    threading.Thread(target=watch_source, daemon=True).start()
+    servers_update(lambda d: d.__setitem__(servers_key(a.root), {'pid': os.getpid(), 'port': a.port, 'started': int(time.time())}))
+    try:
+        srv.serve_forever()
+    finally:
+        key = servers_key(a.root)
+        servers_update(lambda d: d.pop(key, None) if (d.get(key) or {}).get('pid') == os.getpid() else None)
     return 0
 
 

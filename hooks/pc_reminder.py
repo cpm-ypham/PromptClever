@@ -12,10 +12,17 @@ Idle block: pc_tokens.idle_block — previous answer older than the cache TTL (6
 above a fresh start → the prompt is blocked (no cache re-write), the reason says /clear (handoff loads itself);
 the same prompt sent again within 15 min passes. State .tmp/idle_block.json.
 
+Local commands (LOCAL_CMDS): a prompt that is a skill name without slash + allowed arguments (`token --days 30`,
+`tool`, `skill-report`, `clean-tmp` (dry run; `--write` passes to the model), `verify [file …]`, `where <term …>`)
+runs the skill's script here and is blocked with its output (pc_plain.to_plain: tables aligned for the hook message
+font) as reason → shown to the user, no model call, no tokens. Any other argument (a question, Vietnamese text) or
+`/<skill> …` passes → the skill runs with the model (Claude Code ignores a block on a skill slash command).
+
 Prompt log: every user prompt is also recorded in the skill-router state (pc_router.log_prompt: last 5 prompts for
 the Stop miss log, typed /skill → metric `use` for /skill-report). The only UserPromptSubmit writer of that state.
 """
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -27,6 +34,57 @@ SRC = ROOT / '.claude' / 'reminders.json'
 STATE = ROOT / '.tmp' / 'reminder.json'
 MAX_PER_PROMPT = 2  # a day with many due entries spreads them over prompts instead of one heavy turn
 NOT_USER = ('<task-notification>', 'Another Claude session', '<agent-message')
+# name → (script relative to the PromptClever core, fixed args, argument kind): opts = `--x` options (+ their value),
+# files = opts or existing paths, terms = 1–6 code-like words
+LOCAL_CMDS = {'token': ('skills/token/scripts/token_report.py', ['--plain'], 'opts'),
+              'tool': ('skills/tool/scripts/tool.py', [], 'opts'),
+              'skill-report': ('skills/skill-report/scripts/report.py', [], 'opts'),
+              'clean-tmp': ('skills/clean-tmp/scripts/clean.py', [], 'opts'),
+              'verify': ('skills/verify/scripts/verify.py', [], 'files'),
+              'where': ('skills/where/scripts/where.py', [], 'terms')}
+LOCAL_FORBID = {'--write'}  # destructive: only with the model (it confirms first)
+LOCAL_TIMEOUT = 8  # s, below the hook timeout (10 s, .claude/settings.json)
+CODE_WORD = re.compile(r"^[\w.$:/\\'\"()>-]+$", re.ASCII)
+PROSE = {'a', 'an', 'the', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'how', 'what', 'why', 'which',
+         'who', 'does', 'do', 'did', 'can', 'it', 'this', 'that', 'used', 'with', 'me', 'my', 'i', 'you', 'please'}
+
+
+def local_args_ok(words, kind):
+    if any(w in LOCAL_FORBID for w in words):
+        return False
+    if kind == 'terms':
+        return 1 <= len(words) <= 6 and all(CODE_WORD.match(w) and w.lower() not in PROSE for w in words)
+    for i, w in enumerate(words):
+        value = i and words[i - 1].startswith('--') and CODE_WORD.match(w)
+        if not (w.startswith('--') or re.fullmatch(r'[\d.:-]+', w) or value
+                or kind == 'files' and CODE_WORD.match(w) and (ROOT / w).exists()):
+            return False
+    return True
+
+
+def local_command(prompt):
+    """Output of a LOCAL_CMDS script when the prompt is only that command + allowed arguments; None → normal prompt."""
+    words = prompt.split()
+    if not words or words[0] not in LOCAL_CMDS:
+        return None
+    rel, fixed, kind = LOCAL_CMDS[words[0]]
+    if not local_args_ok(words[1:], kind):
+        return None
+    import os
+    import subprocess
+    script = Path(__file__).resolve().parents[1] / rel
+    try:
+        r = subprocess.run([sys.executable, str(script), *fixed, *words[1:]], capture_output=True, timeout=LOCAL_TIMEOUT,
+                           cwd=str(ROOT), env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        out = r.stdout.decode('utf-8', 'replace').strip() or r.stderr.decode('utf-8', 'replace').strip()[-800:]
+    except (OSError, subprocess.SubprocessError) as e:
+        out = f'{words[0]}: {e}'
+    try:
+        from pc_plain import to_plain
+        out = to_plain(out)
+    except Exception:  # noqa: BLE001  raw output beats no output
+        pass
+    return f'{out}\n\n(local {words[0]}, no model call · with the model: /{words[0]} [question])'
 
 
 def record_prompt(payload, raw):
@@ -50,6 +108,10 @@ def main():
     if prompt.lstrip().startswith(NOT_USER):
         return
     record_prompt(payload, prompt.lstrip())
+    local = local_command(prompt.strip())
+    if local is not None:
+        sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': local}, ensure_ascii=False).encode('utf-8'))
+        return
     try:  # break longer than the cache TTL → block, /clear with the handoff (pc_tokens.idle_block)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import pc_tokens

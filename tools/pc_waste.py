@@ -30,7 +30,7 @@ turn: count, dep% (the later input uses a name / number first seen in the previo
 indep $ = the part not depending on the previous result = ceiling of what merging the two calls could save; most first.
 
 Recurring tag in many turns → write the lesson with /learn (memory call-economy or a rule).
-The live side is the hook .claude/promptclever/hooks/pc_budget.py (nudges inside the running turn).
+The live nudge hook pc_budget.py was removed 2026-12-10 (A/B: more calls with it, CHANGELOG.md).
 """
 import json
 import re
