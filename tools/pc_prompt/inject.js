@@ -43,6 +43,13 @@
 .pt-box .pt-opt{display:flex;gap:10px;align-items:center;margin:0 0 3px;font-size:11px;opacity:.8;user-select:none;}
 .pt-box .pt-opt .pt-sw{display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:auto;}
 .pt-box .pt-opt .pt-sw + .pt-sw{margin-left:4px;}
+.pt-box .pt-opt .pt-cfg{margin-left:auto;padding:0 2px;font-size:13px;line-height:1;cursor:pointer;opacity:.8;}
+.pt-box .pt-opt .pt-cfg:hover{opacity:1;}
+.pt-box .pt-opt .pt-cfg + .pt-sw{margin-left:4px;}
+.pt-modal textarea.pt-json{box-sizing:border-box;width:100%;height:min(60vh,420px);padding:6px;resize:vertical;border-radius:4px;outline:none;
+  font:12px/1.4 var(--vscode-editor-font-family,monospace);white-space:pre;tab-size:2;
+  color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,rgba(127,127,127,.4));}
+.pt-modal textarea.pt-json:focus{border-color:var(--vscode-focusBorder);}
 .pt-box .pt-label{display:block;font-size:11px;font-weight:600;opacity:.8;user-select:none;}
 .pt-box .pt-label.pt-next{margin:8px 0 3px;}
 .pt-box .pt-label.pt-final{margin:8px 0 3px;}
@@ -146,7 +153,14 @@
     const sgText = document.createElement('span');
     sgText.textContent = 'Suggest';
     sgLabel.append(sgText, sgSw);
-    opt.append(mkLabel(LABELS.input, '', ta), label, sgLabel);
+    // ⚙ button (before Dịch): popup editing the PromptClever config <root>/.claude/promptclever.json (suggest_server /pc-config).
+    const cfgBtn = document.createElement('span');
+    cfgBtn.className = 'pt-cfg';
+    cfgBtn.textContent = '⚙';
+    cfgBtn.title = 'Thiết lập PromptClever (.claude/promptclever.json)';
+    cfgBtn.setAttribute('role', 'button');
+    cfgBtn.addEventListener('click', () => editPcConfig());
+    opt.append(mkLabel(LABELS.input, '', ta), cfgBtn, label, sgLabel);
     // const ctxWrap = document.createElement('div');
     // ctxWrap.className = 'pt-ctx-wrap';
     // ctxWrap.append(ctxTa);
@@ -311,6 +325,66 @@
             document.body.append(modal);
             ep.focus();
         });
+    }
+    // ⚙ popup: the config file as JSON text; Ctrl+Enter / Lưu saves (server checks it is a JSON object), Esc closes.
+    function editPcConfig() {
+        const modal = document.createElement('div');
+        modal.className = 'pt-modal';
+        const dlg = document.createElement('div');
+        dlg.className = 'pt-dlg';
+        dlg.style.width = 'min(720px,calc(100% - 24px))';
+        const h = document.createElement('h3');
+        h.textContent = 'Thiết lập PromptClever';
+        const ed = document.createElement('textarea');
+        ed.className = 'pt-json';
+        ed.spellcheck = false;
+        ed.disabled = true;
+        ed.value = 'Đang tải…';
+        const note = document.createElement('div');
+        note.className = 'pt-note';
+        note.textContent = '.claude/promptclever.json · Ctrl+Enter: lưu · Esc: đóng · hook đọc lại ở lần chạy sau';
+        const err = document.createElement('div');
+        err.className = 'pt-err';
+        const ok = document.createElement('button');
+        ok.className = 'pt-ok';
+        ok.textContent = 'Lưu';
+        ok.disabled = true;
+        const cancel = document.createElement('button');
+        cancel.textContent = 'Hủy';
+        const btns = document.createElement('div');
+        btns.className = 'pt-btns';
+        btns.append(cancel, ok);
+        dlg.append(h, ed, note, err, btns);
+        modal.append(dlg);
+        const close = () => modal.remove();
+        const call = async (o) => {
+            const r = await sgFetch('/pc-config', o);
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+            return d;
+        };
+        const save = async () => {
+            if (ok.disabled) return;
+            try { JSON.parse(ed.value); } catch (e) { return (err.textContent = 'JSON lỗi: ' + e.message); }
+            ok.disabled = true;
+            err.textContent = '';
+            try { await call({ method: 'POST', body: JSON.stringify({ text: ed.value }) }); close(); }
+            catch (e) { err.textContent = 'Không lưu được: ' + e.message; ok.disabled = false; }
+        };
+        ok.addEventListener('click', save);
+        cancel.addEventListener('click', close);
+        modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+        for (const ev of ['keydown', 'keyup', 'keypress']) modal.addEventListener(ev, (e) => {
+            e.stopPropagation(); // Claude's type-anywhere handler must not take these keys
+            if (ev !== 'keydown' || e.isComposing) return;
+            if (e.key === 'Escape') { e.preventDefault(); close(); }
+            else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+            else if (e.key === 'Tab' && e.target === ed) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+        });
+        document.body.append(modal);
+        if (!SG_PORT) { ed.value = ''; err.textContent = 'Chưa có suggest server (mở workspace, Reload Window): không đọc / lưu được'; return; }
+        call().then((d) => { ed.value = d.text; ed.disabled = false; ok.disabled = false; ed.focus(); ed.setSelectionRange(0, 0); ed.scrollTop = 0; })
+            .catch((e) => { ed.value = ''; err.textContent = 'Không đọc được: ' + e.message; });
     }
     // const SG_HINT = SG_PORT ? 'Tự điền file / hàm / đường dẫn nhắc trong prompt (sửa tay được; xoá trống = tự điền lại)'
     //     : 'Chưa có suggest server: mở panel Claude mới (hoặc Reload Window)';
@@ -657,7 +731,7 @@
     // ---- Usage row (below Claude's toolbar row, see placeUsage): "Usage 5h" | "Usage weekly" used % + bar + reset time, from suggest_server.py
     // GET /usage (opt-in tokens.usage_api, cached there). Empty (hidden) when off or no server; a failed request keeps
     // the last values. Refreshed every USAGE_MS while the panel is visible and when it becomes visible again.
-    const USAGE_MS = 60000; // local request only: the server calls Anthropic at most every USAGE_TTL (120 s)
+    const USAGE_MS = 60000; // local request only: the server calls Anthropic at most every USAGE_TTL (30 s)
     // "Resets at 3:30 AM" within 24 h, else "Resets Fri, Dec 11 at 7:00 AM" (same wording as Claude's usage panel).
     const fmtReset = (iso) => {
         const d = new Date(iso);

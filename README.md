@@ -1,7 +1,7 @@
 # PromptClever
 
 [![test](https://github.com/cpm-ypham/PromptClever/actions/workflows/test.yml/badge.svg)](https://github.com/cpm-ypham/PromptClever/actions/workflows/test.yml)
-[![Measured latency](https://img.shields.io/badge/measured%20latency-2.2%20s%2Fprompt%20%28median%29-blue)](MEASUREMENTS.md#hook-latency)
+[![Measured latency](https://img.shields.io/badge/measured%20latency-0.65%20s%2Fprompt%20%28median%29-blue)](MEASUREMENTS.md#hook-latency)
 [![Replay-tested](https://img.shields.io/badge/replay--tested-21k%20shell%20calls-brightgreen)](MEASUREMENTS.md#guards-replays-of-past-transcripts)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 [![Python stdlib only](https://img.shields.io/badge/python-stdlib%20only-3776AB?logo=python&logoColor=white)](#quick-start)
@@ -70,8 +70,8 @@ On one reference project ([MEASUREMENTS.md](MEASUREMENTS.md) has the method):
 
 | Metric | Value |
 |---|---|
-| Hook time per prompt | median 2.2 s · P95 3.6 s |
-| Hook time per tool call | median 168 ms · P95 1 033 ms |
+| Hook time per prompt | median 0.65 s · P95 3.4 s |
+| Hook time per tool call | median 136 ms · P95 878 ms |
 | Heredoc guard replay | 16 204 past shell calls: 1 real hang denied, 0 false positives |
 | Plain-name grep guard | 48 denied, each checked against a real `grep -rnF`: 0 missing lines |
 

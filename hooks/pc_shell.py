@@ -6,10 +6,12 @@
 - Bash heredoc `<<WORD` / `<<'WORD'` whose terminator line (WORD alone, column 0; tabs allowed for `<<-`)
   never appears → "unexpected EOF while looking for matching" (2026-11-30).
 - grep / rg / Select-String / findstr (or the Grep tool) on a file of config shell.deny_search (e.g. the schema
-  dumps listed in `.claude/schemas.json`)
-  (a name inside a grep pattern is not a path): a table name guessed without
+  dumps listed in `.claude/schemas.json`) as a file operand or piped in (`cat dump.sql | grep`); a name inside a
+  pattern or an option value is not an operand (args parsed like the declaration check): a table name guessed without
   its prefix misses → 2–3 retry calls with long SQL output (2026-11-30). Fix: `where.py <table>` (one call:
   real name, pk, columns, models). Raw SQL still readable by line range (`sed -n a,bp`); paths of config `allow` not checked.
+  GNU `grep -r` on a folder holding such a file (no --include / --exclude): not denied, a note (`--exclude=*.sql`,
+  or rg / the Grep tool, which skip it via the project's .ignore).
 - grep / rg / git grep / Select-String / findstr (or the Grep tool) whose pattern is a declaration keyword (config
   shell.deny_decl: function / def / class / public … ) on code files or a folder: the agent lists the functions of a
   file line by line (transcripts 2026-12: ~1 200 such greps, `function` alone 673 in 155 sessions) instead of one
@@ -74,11 +76,7 @@ try:
     SCHEMA_FILES = tuple(DENY.get('files') or json.loads(open(os.path.join(ROOT, DENY['files_from']), encoding='utf-8').read()).values())
 except (OSError, ValueError, KeyError, TypeError):
     SCHEMA_FILES = ()
-# file name as a path (not inside a grep pattern)
-SCHEMA = (r"(?:" + '|'.join(re.escape(f.rsplit('/', 1)[-1]) for f in SCHEMA_FILES)
-          + r")(?=[\"']?(?:\s|$|[;|&)]))")
-SQL_GREP = re.compile(SEARCH + r"[^\n;|&]*?(?<![\w.\-/\\:])[^\s|]*?(?<![\w-])" + SCHEMA
-                      + r"|" + SCHEMA + r"\s*\|\s*" + SEARCH, re.I) if SCHEMA_FILES else None
+SCHEMA_NAMES = {f.rsplit('/', 1)[-1].lower() for f in SCHEMA_FILES}
 V1_DIR = re.compile(DENY['allow'], re.I) if DENY.get('allow') else None  # command / path the deny skips
 SQL_REASON = DENY.get('reason', 'Do not search {files}.').replace('{files}', ', '.join(SCHEMA_FILES))
 
@@ -317,27 +315,19 @@ def is_code_target(paths, filters):
     return False
 
 
-def decl_search(name, tool_input, cmd):
-    """Deny reason when the call greps declaration keywords of code, else ''."""
-    if name == 'Grep':
-        filters = [f for f in (tool_input.get('glob'), tool_input.get('type')) if f]
-        path = [str(tool_input.get('path') or '.')]
-        if DECL_WORD and DECL_WORD.search(str(tool_input.get('pattern', ''))) and is_code_target(path, filters):
-            return DECL_REASON
-        flags = {'i'} if tool_input.get('-i') else set()
-        if tool_input.get('multiline'):
-            flags.add('x')
-        return name_search([str(tool_input.get('pattern', ''))], path, filters, flags)
-    if not DECL_WORD and not NAME_ON:
-        return ''
-    if DECL_MARKER in cmd or not SEARCH_CMD.search(cmd):
-        return ''
+def seg_tokens(seg):
+    try:
+        import shlex
+        return shlex.split(seg, posix=True)
+    except ValueError:
+        return seg.split()
+
+
+def search_calls(cmd):
+    """Search commands of a shell line → (seg, after_pipe, tool, args, patterns, paths, filters) each; paths = file /
+    folder operands (a pattern or an option value is never a path)."""
     for seg, after_pipe in split_segments(cmd):
-        try:
-            import shlex
-            tokens = shlex.split(seg, posix=True)
-        except ValueError:
-            tokens = seg.split()
+        tokens = seg_tokens(seg)
         idx = next((i for i, t in enumerate(tokens) if SEARCH_CMD.fullmatch(t)), None)
         if idx is None:
             continue
@@ -400,6 +390,66 @@ def decl_search(name, tool_input, cmd):
             if not paths and not after_pipe and (tool == 'rg' or git or any(
                     a.startswith('-') and not a.startswith('--') and 'r' in a.lower() for a in args)):
                 paths.append('.')  # rg / grep -r without a path search the working folder
+        yield seg, after_pipe, tool, args, patterns, paths, filters
+
+
+def is_schema(path):
+    """A search operand naming a file of shell.deny_search (by name, or a glob matching one)."""
+    p = path.strip('\'"').replace('\\', '/')
+    if any(c in p for c in '*?['):
+        import fnmatch
+        return any(fnmatch.fnmatch(f, p.lstrip('./')) or fnmatch.fnmatch(f, '*/' + p.lstrip('./')) for f in SCHEMA_FILES)
+    return p.rsplit('/', 1)[-1].lower() in SCHEMA_NAMES
+
+
+def schema_search(cmd):
+    """True when a search reads a deny_search file as an operand, or filters its content piped in
+    (`cat dump.sql | grep x`). A file name inside a pattern (`grep 'dump\\.sql' *.md`) is not an operand."""
+    if not SCHEMA_FILES or not SEARCH_CMD.search(cmd) or (V1_DIR and V1_DIR.search(cmd)):
+        return False
+    if any(is_schema(p) for *_, paths, _f in search_calls(cmd) for p in paths):
+        return True
+    prev = []
+    for seg, after_pipe in split_segments(cmd):
+        tokens = seg_tokens(seg)
+        if after_pipe and any(SEARCH_CMD.fullmatch(t) for t in tokens) and any(is_schema(t) for t in prev):
+            return True
+        prev = tokens
+    return False
+
+
+def schema_folder_note(cmd):
+    """Note when GNU grep -r reads a folder holding a deny_search file (rg / the Grep tool skip it via .ignore)."""
+    if not SCHEMA_FILES or not SEARCH_CMD.search(cmd):
+        return ''
+    for seg, after_pipe, tool, args, patterns, paths, filters in search_calls(cmd):
+        rec = {'r', 'R', '--recursive', '--dereference-recursive'} & short_flags(args)
+        if tool not in ('grep', 'egrep') or not rec or filters or any(a.startswith('--exclude') for a in args):
+            continue
+        hit = [f for p in paths for f in SCHEMA_FILES if os.path.join(ROOT, f).replace('\\', '/').startswith(
+            os.path.abspath(os.path.join(CWD, p.strip('\'"'))).replace('\\', '/').rstrip('/') + '/')]
+        if hit:
+            return (f"grep -r also reads the schema dump(s) {', '.join(sorted(set(hit)))} (long CREATE TABLE lines). "
+                    "Add `--exclude=*.sql`, or use rg / the Grep tool (they skip them via .ignore); a table → where.py <table>.")
+    return ''
+
+
+def decl_search(name, tool_input, cmd):
+    """Deny reason when the call greps declaration keywords of code, else ''."""
+    if name == 'Grep':
+        filters = [f for f in (tool_input.get('glob'), tool_input.get('type')) if f]
+        path = [str(tool_input.get('path') or '.')]
+        if DECL_WORD and DECL_WORD.search(str(tool_input.get('pattern', ''))) and is_code_target(path, filters):
+            return DECL_REASON
+        flags = {'i'} if tool_input.get('-i') else set()
+        if tool_input.get('multiline'):
+            flags.add('x')
+        return name_search([str(tool_input.get('pattern', ''))], path, filters, flags)
+    if not DECL_WORD and not NAME_ON:
+        return ''
+    if DECL_MARKER in cmd or not SEARCH_CMD.search(cmd):
+        return ''
+    for seg, after_pipe, tool, args, patterns, paths, filters in search_calls(cmd):
         if not paths and after_pipe:
             continue  # filters another command's output
         global LAST_HIT
@@ -453,14 +503,14 @@ def main():
     name = hook.get('tool_name', '')
     cmd = str((hook.get('tool_input') or {}).get('command', ''))
     reason = decl_search(name, hook.get('tool_input') or {}, cmd) if name in ('Grep', 'Bash', 'PowerShell') else ''
-    decl = bool(reason)
+    decl = bool(reason) and reason == DECL_REASON  # a deny_name reason is not a declaration grep (no warn downgrade)
     if reason:
         pass  # declaration grep: reason set
     elif name == 'Grep':
         path = str((hook.get('tool_input') or {}).get('path', '')).replace('\\', '/')
         if SCHEMA_FILES and path.endswith(SCHEMA_FILES) and not (V1_DIR and V1_DIR.search(path)):
             reason = SQL_REASON
-    elif SQL_GREP and SQL_GREP.search(cmd) and not (V1_DIR and V1_DIR.search(cmd)):
+    elif schema_search(cmd):
         reason = SQL_REASON
     elif name == 'PowerShell' and PS_ARG_HERESTRING.search(cmd):
         reason = ("PowerShell here-string after `-` is passed as an argument, not stdin: the interpreter opens its REPL "
@@ -471,6 +521,11 @@ def main():
         if word:
             reason = (f"Heredoc `<<{word}` has no terminator line `{word}` (alone, at column 0): bash fails with "
                       "'unexpected EOF'. Add it, use a distinct word per heredoc, or Write the script to the scratchpad.")
+    if not reason and name in ('Bash', 'PowerShell'):
+        note = schema_folder_note(cmd)
+        if note:
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext': note}}))
+        return
     if reason and decl and DECL_MODE != 'deny':
         log_decl(hook, cmd)
         if DECL_MODE == 'warn':

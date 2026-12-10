@@ -9,20 +9,20 @@ How each rule works: `hooks/README.md`. History of changes: `CHANGELOG.md`.
 What the hooks add to a turn, as Claude Code recorded it (`durationMs` of each hook run in the transcripts):
 `python .claude/promptclever/tools/pc_hooktime.py [--days N] [--all]`.
 
-Reference project, 2026-12-07 (15 prompts, 103 tool calls with timings):
+Reference project, 2026-12-08 → 10 (109 prompts, 287 tool calls with timings; `pc_shell.py` row from 2026-12-07):
 
 | | mean | median | P95 |
 |---|---:|---:|---:|
-| per tool call (PreToolUse + PostToolUse groups) | 270 ms | 168 ms | 1 033 ms |
-| per prompt (every PromptClever hook of the turn) | 2.4 s | 2.2 s | 3.6 s |
+| per tool call (PreToolUse + PostToolUse groups) | 277 ms | 136 ms | 878 ms |
+| per prompt (every PromptClever hook of the turn) | 1.0 s | 0.65 s | 3.4 s |
 
 | hook | event | median | P95 |
 |---|---|---:|---:|
-| `promptclever-where-hint.py` | PostToolUse (grep) | 669 ms | 1 545 ms |
-| `pc_tokens.py` | Stop | 474 ms | 1 213 ms |
-| `pc_budget.py` | PostToolUse | 166 ms | 309 ms |
+| `promptclever-where-hint.py` | PostToolUse (grep) | 637 ms | 3 729 ms |
+| `pc_tokens.py` | Stop | 282 ms | 454 ms |
+| `pc_budget.py` | PostToolUse | 127 ms | 264 ms |
 | `pc_shell.py` | PreToolUse | 138 ms | 174 ms |
-| `pc_edithint.py` | PostToolUse | 108 ms | 131 ms |
+| `pc_edithint.py` | PostToolUse | 113 ms | 139 ms |
 
 Limits: Claude Code records a hook run only when the hook printed something, so the fast silent path is missing
 (per-hook numbers lean slow, sums lean low). Hooks of one event run in parallel: a call waits for the slowest of its

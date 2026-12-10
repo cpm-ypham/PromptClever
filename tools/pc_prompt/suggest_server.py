@@ -8,13 +8,15 @@ origin; exits when its stdin closes (the extension host is gone). The SessionSta
 also starts it (same port + token) when none listens, with --detach: no stdin watch, it runs until killed / reboot.
 Token (env PC_PROMPT_TOKEN, set by extension.js = claude-patch.js ptq('token'); the panel gets it as `ptk=`): every route
 but /ping needs header X-PT-Token = token, a POST needs Content-Type application/json (never a CORS "simple" request),
-POST /translate-config also an Origin (the panel only). No token in env -> a random one: nothing but /ping answers.
+POST /translate-config and /pc-config also an Origin (the panel only). No token in env -> a random one: nothing but /ping answers.
 
   GET  /ping[?n=<nonce>]  -> {"ok", "root", "ready", "files", "symbols", "providers"[, "proof": HMAC-SHA256(token, nonce)]}
   POST /suggest  {"text"} -> {"text": "<lines for the prompt>", "items": [...], "ms", "ready", "pending"}
   GET  /translate-config  -> {"endpoint", "timeout", "file"}  (the "Dịch" switch: ../../pc_prompt-translate.json)
   POST /translate-config {"endpoint", "timeout"} -> saved config (https:// URL, http:// only to 127.0.0.1 / localhost,
                           timeout 1-5 s) or 400 {"error"}
+  GET  /pc-config         -> {"text", "file"}  (the panel's ⚙ button: <root>/.claude/promptclever.json as text)
+  POST /pc-config {"text"} -> written as typed when it parses as a JSON object, else 400 {"error"}
   POST /translate {"q": [...], "sl", "tl"} -> {"body": <response of the configured endpoint>} (never a caller URL)
   GET  /usage             -> {"enabled", "windows": {"five_hour"|"seven_day": {"pct", "resets_at"}} | null} (the usage row
                           below Claude's toolbar row;pc_claude.usage(), cached USAGE_TTL s; enabled only with tokens.usage_api = true)
@@ -670,6 +672,37 @@ def save_translate_config(body):
     return 200, dict(cfg, file=str(TRANSLATE_CONFIG))
 
 
+def pc_config_file(root):
+    return Path(root) / '.claude' / 'promptclever.json'
+
+
+def pc_config_read(root):
+    """GET /pc-config: the PromptClever project config as text (the panel's ⚙ popup)."""
+    f = pc_config_file(root)
+    try:
+        return 200, {'text': f.read_text(encoding='utf-8'), 'file': str(f)}
+    except OSError as e:
+        return 500, {'error': f'không đọc được {f.name}: {e}'}
+
+
+def pc_config_save(root, body):
+    """POST /pc-config {"text"}: written as typed once it parses as a JSON object."""
+    text = body.get('text')
+    if not isinstance(text, str):
+        return 400, {'error': 'text'}
+    try:
+        if not isinstance(json.loads(text), dict):
+            raise ValueError('phải là object {…}')
+    except ValueError as e:
+        return 400, {'error': f'JSON lỗi: {e}'}
+    f = pc_config_file(root)
+    try:
+        f.write_text(text.rstrip() + '\n', encoding='utf-8', newline='')
+    except OSError as e:
+        return 500, {'error': f'không ghi được {f.name}: {e}'}
+    return 200, {'text': text.rstrip() + '\n', 'file': str(f)}
+
+
 def translate_proxy(body):
     """POST /translate {"q": [...], "sl", "tl"} -> {"body": <endpoint response text>}: only the configured endpoint
     (never a caller-given URL), its timeout. The webview CSP needs no endpoint host this way."""
@@ -701,7 +734,7 @@ def ping_proof(token, nonce):
     return hmac.new(token.encode(), nonce.encode(), 'sha256').hexdigest()
 
 
-USAGE_TTL = 120  # s between two /api/oauth/usage calls behind GET /usage (one per window open, shared by all panels)
+USAGE_TTL = 30  # s between two /api/oauth/usage calls behind GET /usage (one per window open, shared by all panels)
 _usage = {'t': 0.0, 'windows': None}
 _usage_lock = threading.Lock()
 TOOLS_DIR = str(Path(__file__).resolve().parent.parent)  # pc_claude.py / pc_config.py
@@ -792,19 +825,21 @@ def make_handler(index, port, token):
                 return self.reply(200, dict(translate_config(), file=str(TRANSLATE_CONFIG)), o)
             if self.path == '/usage':
                 return self.reply(200, usage_summary(), o)
+            if self.path == '/pc-config':
+                return self.reply(*pc_config_read(index.root), o)
             self.reply(404, {'error': 'not found'}, o)
 
         def do_POST(self):
             o = self.origin()
             if o is None:
                 return self.reply(403, {'error': 'origin'})
-            if self.path not in ('/suggest', '/translate', '/translate-config'):
+            if self.path not in ('/suggest', '/translate', '/translate-config', '/pc-config'):
                 return self.reply(404, {'error': 'not found'}, o)
             if not self.authed():
                 return self.reply(403, {'error': 'token'}, o)
             if not self.headers.get('Content-Type', '').lower().startswith('application/json'):
                 return self.reply(415, {'error': 'Content-Type application/json'}, o)
-            if self.path == '/translate-config' and not o:
+            if self.path in ('/translate-config', '/pc-config') and not o:
                 return self.reply(403, {'error': 'origin'}, o)
             n = int(self.headers.get('Content-Length') or 0)
             if n > 65536:
@@ -818,6 +853,8 @@ def make_handler(index, port, token):
             if self.path == '/translate-config':
                 code, obj = save_translate_config(body)
                 return self.reply(code, obj, o)
+            if self.path == '/pc-config':
+                return self.reply(*pc_config_save(index.root, body), o)
             if self.path == '/translate':
                 code, obj = translate_proxy(body)
                 return self.reply(code, obj, o)

@@ -2,6 +2,11 @@
 
 Numbers behind each decision: `MEASUREMENTS.md`.
 
+## 2026-12-10
+
+- **pc_budget**: big-result note back to Bash / PowerShell only; the Read / Grep / Glob notes (2026-12-03) did not
+  cut later big results of the same tool (replay 200 transcripts: Read 15/34 after the note vs 19/44 before).
+
 ## 2026-12-07
 
 - **README less dense**: English only, tables instead of long bullets ("What it does", privacy summary,

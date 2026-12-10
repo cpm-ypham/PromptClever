@@ -41,7 +41,7 @@ INLINE_SCRIPT = re.compile(r"\b(?:python|py|php|node)(?:\.exe)?\b[^\n|;]*?\s(?:-
 SERIAL_ESCALATE = 5  # read-only calls in a row → second note with their $ (once per turn)
 SHOW_MAX_LINES = 60  # one-file grep: where.py --show output up to this size goes into the note (saves the Read range call)
 SHOW_TIMEOUT = 4
-BIG_RESULT_CHARS = 8_000  # Read / Grep / Glob / shell result above this (~2k tokens; was the shell-only threshold) → note (once per tool per turn)
+BIG_RESULT_CHARS = 8_000  # shell result above this (~2k tokens) → note (once per tool per turn)
 GREP_CMD = re.compile(r'(?:^|\s)(?:grep|rg|Select-String)\b')
 FILE_ARG = re.compile(r'''(?<![\w/.\\-])((?:[\w.:-]+[/\\])*[\w.-]+\.(?:php|html|js|css|py|md|json|sql))(?![\w])''')
 QUOTED = re.compile(r'''(?:grep|rg|Select-String)\b[^'"]*?(['"])(.+?)\1''')
@@ -109,19 +109,7 @@ def result_chars(res):
 
 
 def big_result_tip(name, inp):
-    """How this tool's result gets smaller next time; '' = tool not covered (Skill, Agent, Edit …)."""
-    where = 'python .claude/promptclever/skills/where/scripts/where.py'
-    if name == 'Read':
-        f = Path(str(inp.get('file_path', ''))).name
-        if inp.get('offset') or inp.get('limit'):
-            return f"a narrower range of {f}: `{where} --show <file> <function|text>` (one block) or `--outline <file>` (line ranges)."
-        if Path(f).suffix.lower() in BIG_READ_SUFFIXES:
-            return f"`{where} --outline <file> [text]` (line ranges), then Read offset/limit of {f}."
-        return f"Grep {f} (`-n`, `head_limit`) or Read offset/limit of the part needed."
-    if name == 'Grep':
-        return "`head_limit`, fewer `-A/-B/-C` lines, or `output_mode: files_with_matches` first, then content of the right file only."
-    if name == 'Glob':
-        return "a narrower pattern / path."
+    """How this shell result gets smaller next time; '' = tool not covered (Read / Grep / Glob removed 2026-12-10)."""
     if name in SHELLS:
         return ("narrow it in the same command (`| head -N`, `grep`, `cut -c1-200`, a where.py / pc_blocks.py block) "
                 "or write it to a scratchpad file and read only the part needed.")

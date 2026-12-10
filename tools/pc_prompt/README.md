@@ -39,10 +39,10 @@ translated before are sent (per-line cache), a new keystroke aborts the running 
 `compositionend` (300 ms fallback) before that check; input within 600 ms after a send is ignored (no second send). `Shift+Enter` = new line, `Esc` = clear the VI box.
 `Ctrl+Z` in the prompt undoes a replacement. @-mention chips in the prompt are replaced too.
 
-**Layout** (above Claude's input, `z-index` over its background layer): drag grip / "Prompt" label + Dịch / Suggest switches (right) /
+**Layout** (above Claude's input, `z-index` over its background layer): drag grip / "Prompt" label + ⚙ button (popup editing `.claude/promptclever.json` as JSON via `GET` / `POST /pc-config`, saved only when a JSON object; Ctrl+Enter saves, Esc closes) + Dịch / Suggest switches (right) /
 VI box (grows to 150px) / "Final prompt" label = Claude's own prompt (given the same 1px border, focus colour while focused) / Claude's toolbar row
 (+ / clock / model / Auto / send) / usage row = last child of Claude's input frame (re-appended by `mount()` after a re-render, once loaded), 2 columns "Session (5hr)" | "Weekly (7 day)"
-(name + used % / bar, grey / ≥ 70% orange / ≥ 90% red / "Resets at …"; from `suggest_server.py` `GET /usage` = `pc_claude.usage()`, cached 120 s (a request during the
+(name + used % / bar, grey / ≥ 70% orange / ≥ 90% red / "Resets at …"; from `suggest_server.py` `GET /usage` = `pc_claude.usage()`, cached 30 s (a request during the
 call gets the last values), first call 10 s after the panel loads, then every 60 s while visible (hidden → re-checked every 5 s), inserted
 only after the first answer with data (no data / HTTP error / server not up yet → retry after 5 s, doubling up to 60 s), DOM rebuilt only on change, no polling while off; shown only with `tokens.usage_api: true` in `.claude/promptclever.json`). Line breaks
 of the box reach the prompt as Shift+Enter breaks (`insertLineBreak`), never joined lines.
@@ -63,10 +63,10 @@ shares one), and the server exits when its stdin closes (extension host gone). S
 `promptTranslate.python` (default `python` / `python3`). Security: binds 127.0.0.1 only, `Host` must be `127.0.0.1|localhost:<port>`
 (DNS rebinding), browser requests only from a `vscode-webview://` origin (other web pages get 403); every route but `/ping`
 needs header `X-PT-Token` = HMAC-SHA256(random key `~/.pc_prompt-key`, workspace path) (env `PC_PROMPT_TOKEN` of the server,
-`ptk=` of the panel), a POST `Content-Type: application/json` (no CORS "simple" request), `POST /translate-config` an Origin too
+`ptk=` of the panel), a POST `Content-Type: application/json` (no CORS "simple" request), `POST /translate-config` / `/pc-config` an Origin too
 (the panel only, not another process). Before its first request the panel checks the server proves the token
 (`/ping?n=<nonce>` → HMAC): a program that took the predictable port first gets nothing; the extension's own restart does the same check.
-Only writes: `pc_prompt-translate.json`.
+Only writes: `pc_prompt-translate.json`, `.claude/promptclever.json` (⚙ popup).
 Index: files from `git ls-files -co --exclude-standard` per repo (nested repos / submodules included, also a nested repo the parent `.gitignore` ignores, e.g. `.claude/promptclever`; no git → walk), skipping
 `vendor`, `node_modules`, `dist`, `build`, `cache`, `storage`, `.tmp`…; definitions (function / class / def / const …) of code files
 ≤ 400 KB by one regex; first build ~0.5 s warm (e.g. 2 451 files, 5 322 names), re-listed in the background after 20 s,

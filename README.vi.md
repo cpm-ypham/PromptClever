@@ -64,8 +64,8 @@ Trên một dự án tham chiếu ([MEASUREMENTS.md](MEASUREMENTS.md) có cách 
 
 | Số liệu | Giá trị |
 |---|---|
-| Thời gian hook mỗi prompt | trung vị 2,2 s · P95 3,6 s |
-| Thời gian hook mỗi lần gọi tool | trung vị 168 ms · P95 1 033 ms |
+| Thời gian hook mỗi prompt | trung vị 0,65 s · P95 3,4 s |
+| Thời gian hook mỗi lần gọi tool | trung vị 136 ms · P95 878 ms |
 | Replay guard heredoc | 16 204 lệnh shell cũ: chặn 1 lần treo thật, 0 chặn nhầm |
 | Guard grep tên thuần | chặn 48 lần, đối chiếu `grep -rnF` thật: không thiếu dòng nào |
 
