@@ -7,7 +7,7 @@ Scheme (SemVer): 0.1.0 → 0.1.1 → 0.1.2 … → 0.1.10 (patch + 1; major / mi
   python tools/pc_version.py --next           print the version the next commit gets (nothing written)
   python tools/pc_version.py --bump           write the next version into plugin.json
   python tools/pc_version.py --install-hook   install .git/hooks/pre-commit + commit-msg + post-commit of this repo (once per clone)
-  python tools/pc_version.py --commit-msg F   (git hook) refuse an empty / placeholder message ("no message", "wip", ".")
+  python tools/pc_version.py --commit-msg F   (git hook) refuse an empty / filler subject ("no message", "wip", ".", "minor fix", "update code")
   python tools/pc_version.py --pre-commit     (git hook) bump + stage plugin.json, unless the commit already changes "version"
   python tools/pc_version.py --post-commit    (git hook) annotated tag v<version> on the new commit, when missing
 
@@ -80,16 +80,20 @@ def post_commit():
     return 0  # a missing tag never fails the commit
 
 
-BAD_MSG = re.compile(r'(no message|wip|update|fix|\.+|-+)?', re.I)
+# whole subject = filler: "no message", "wip", ".", "update", "minor fix", "fix bug", "update code." …
+BAD_MSG = re.compile(r'no message|wip|[.\-]+'
+                     r'|(?:(?:minor|small|quick|some)\s+)?(?:update[sd]?|fix(?:e[sd])?|changes?|edit[s]?)'
+                     r'(?:\s+(?:code|files?|bugs?|stuff|things|it|this))?[\s.!:]*', re.I)
+GIT_COMMENT = re.compile(r'#(\s|$)')  # git template comments ("# Please enter …", "#"); "#12 …" is a subject
 
 
 def commit_msg(path=None):
-    """commit-msg hook: the subject (comments dropped) must say something."""
+    """commit-msg hook: the subject (git template comments dropped) must say something."""
     try:
-        text = Path(path or sys.argv[2]).read_text(encoding='utf-8', errors='replace')
+        text = Path(path or sys.argv[2]).read_text(encoding='utf-8-sig', errors='replace')
     except (IndexError, OSError):
         return 0
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith('#')]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not GIT_COMMENT.match(ln)]
     if not lines or BAD_MSG.fullmatch(lines[0]):
         print('pc_version: commit message missing or a placeholder ("no message", "wip" …): write what the commit changes',
               file=sys.stderr)

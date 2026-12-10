@@ -14,7 +14,7 @@ PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/verify/scripts/verify.
 - Only ADDED lines are checked for patterns (old code in a touched file is not reported). Untracked files = every line.
 - Paths matching config `verify.skip` skip the code checks; `.claude/` files (except `.claude/codebase/`) still get the BOM check, the rules whose `scope` names `.claude` and docs-sync.
 - Core checks (each message names the command that fixes it): rule patterns of `.claude/rules.json` (`use: verify`); BOM (`verify.bom_suffixes`);
-  `tools index` E = a tool in `.claude/promptclever/tools/` or a `verify.tools_dirs` folder named neither in CLAUDE.md nor in a `.claude/rules/` rule, or a skill script not named in its skill;
+  `tools index` E = a tool in `.claude/promptclever/tools/` or a `verify.tools_dirs` folder named neither in CLAUDE.md, a `.claude/rules/` rule nor its folder's `README.md`, or a skill script not named in its skill;
   `docs-sync` W = a changed hook / tool / skill script / agent named by docs (CLAUDE.md, CLAUDE-ABOUT.md, READMEs, SKILL.md) none of which changed → update what the change made wrong (the Stop hook blocks once for it);
   `pc-naming` W (one line) = changed entries directly under `.claude/promptclever/{hooks,tools}/` not named `pc_<snake_case>` (file or folder) → rename (PromptClever README § Naming);
   `stale-path` W = a file git sees deleted / renamed away (any repo) still named in CLAUDE*.md / `.claude/**` (lines listed, + the same-name new file as "moved to …?"),

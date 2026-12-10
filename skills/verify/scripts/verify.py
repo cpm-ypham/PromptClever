@@ -5,7 +5,7 @@
   python .claude/promptclever/skills/verify/scripts/verify.py --touched <file> ...  # changed files among these (Stop hook)
 
 Core checks: rules of .claude/rules.json (use "verify") on ADDED lines only (old code is not reported) + its selftest,
-UTF-8 BOM (config `verify.bom_suffixes`), tools index (every project / core tool named in CLAUDE.md or a .claude/rules/ rule, every skill script in
+UTF-8 BOM (config `verify.bom_suffixes`), tools index (every project / core tool named in CLAUDE.md, a .claude/rules/ rule or its folder's README.md, every skill script in
 its skill), docs sync (W: a changed hook / tool / skill script / agent named by a .md none of which changed with it),
 pc-naming (W), stale paths (W). Project checks: the plugin of config `verify.plugin` (a .py with init / pre / per_file /
 after_files / post / POST_LABEL; see .claude/tools/verify_project.py), run at fixed points of the output order.
@@ -120,16 +120,19 @@ def changed():
 
 def tools_index():
     """E per tool no agent can find: project tools (config `verify.tools_dirs`) and core tools named neither in
-    CLAUDE.md nor in a rule of .claude/rules/ (a path-scoped rule loads it where it is needed),
+    CLAUDE.md nor in a rule of .claude/rules/ (a path-scoped rule loads it where it is needed) nor in the README.md
+    of its folder (the full tool table, Read before first use),
     skill scripts (project + core skills) not named inside their skill."""
     errors = 0
     rules = sorted((ROOT / '.claude' / 'rules').glob('*.md'))
     claude_md = '\n'.join(p.read_text(encoding='utf-8') for p in [ROOT / 'CLAUDE.md', *rules])
     for d in [*pc_config.get('verify.tools_dirs', []), CORE.relative_to(ROOT).as_posix() + '/tools']:
+        readme = ROOT / d / 'README.md'
+        named = claude_md + (readme.read_text(encoding='utf-8') if readme.is_file() else '')
         for p in sorted((ROOT / d).glob('*')):
-            if p.is_file() and p.name not in claude_md:
+            if p.is_file() and p.name not in named:
                 errors += 1
-                print(f'E tools index: {d}/{p.name} not named in CLAUDE.md or a .claude/rules/ rule (when to use it)')
+                print(f'E tools index: {d}/{p.name} not named in CLAUDE.md, a .claude/rules/ rule or {d}/README.md (when to use it)')
     for skill in [*sorted((ROOT / '.claude/skills').iterdir()), *sorted((CORE / 'skills').glob('*'))]:
         scripts = skill / 'scripts'
         if not scripts.is_dir():
