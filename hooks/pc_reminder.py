@@ -12,11 +12,14 @@ Idle block: pc_tokens.idle_block — previous answer older than the cache TTL (6
 above a fresh start → the prompt is blocked (no cache re-write), the reason says /clear (handoff loads itself);
 the same prompt sent again within 15 min passes. State .tmp/idle_block.json.
 
-Local commands (LOCAL_CMDS): a prompt that is a skill name without slash + allowed arguments (`token --days 30`,
+Local commands (LOCAL_CMDS): a prompt (leading IDE context blocks <ide_*>…</ide_*> ignored) that is a skill name without slash + allowed arguments (`token --days 30`,
 `tool`, `skill-report`, `clean-tmp` (dry run; `--write` passes to the model), `verify [file …]`, `where <term …>`)
 runs the skill's script here and is blocked with its output (pc_plain.to_plain: tables aligned for the hook message
 font) as reason → shown to the user, no model call, no tokens. Any other argument (a question, Vietnamese text) or
 `/<skill> …` passes → the skill runs with the model (Claude Code ignores a block on a skill slash command).
+Task queue (tools/pc_task.py on_prompt): `task:` + a list → queue file + "do ONLY T1" context; `[<file> T{n}] …` binds the
+session; `task next` → next task as context; another prompt of the bound session pauses the queue. `task` /
+`task pause|resume` are local commands.
 
 Prompt log: every user prompt is also recorded in the skill-router state (pc_router.log_prompt: last 5 prompts for
 the Stop miss log, typed /skill → metric `use` for /skill-report). The only UserPromptSubmit writer of that state.
@@ -41,10 +44,12 @@ LOCAL_CMDS = {'token': ('skills/token/scripts/token_report.py', ['--plain'], 'op
               'skill-report': ('skills/skill-report/scripts/report.py', [], 'opts'),
               'clean-tmp': ('skills/clean-tmp/scripts/clean.py', [], 'opts'),
               'verify': ('skills/verify/scripts/verify.py', [], 'files'),
-              'where': ('skills/where/scripts/where.py', [], 'terms')}
+              'where': ('skills/where/scripts/where.py', [], 'terms'),
+              'task': ('tools/pc_task.py', [], {'pause', 'resume'})}  # `task next` → pc_task.on_prompt (model)
 LOCAL_FORBID = {'--write'}  # destructive: only with the model (it confirms first)
 LOCAL_TIMEOUT = 8  # s, below the hook timeout (10 s, .claude/settings.json)
 CODE_WORD = re.compile(r"^[\w.$:/\\'\"()>-]+$", re.ASCII)
+IDE_CONTEXT = re.compile(r'^(?:\s*<(ide_\w+)>.*?</\1>)+', re.S)  # VS Code prepends <ide_opened_file> / <ide_selection>
 PROSE = {'a', 'an', 'the', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'how', 'what', 'why', 'which',
          'who', 'does', 'do', 'did', 'can', 'it', 'this', 'that', 'used', 'with', 'me', 'my', 'i', 'you', 'please'}
 
@@ -52,6 +57,8 @@ PROSE = {'a', 'an', 'the', 'is', 'are', 'was', 'of', 'to', 'in', 'on', 'for', 'a
 def local_args_ok(words, kind):
     if any(w in LOCAL_FORBID for w in words):
         return False
+    if isinstance(kind, set):  # sub-commands: none or one of them
+        return len(words) <= 1 and all(w in kind for w in words)
     if kind == 'terms':
         return 1 <= len(words) <= 6 and all(CODE_WORD.match(w) and w.lower() not in PROSE for w in words)
     for i, w in enumerate(words):
@@ -108,9 +115,29 @@ def main():
     if prompt.lstrip().startswith(NOT_USER):
         return
     record_prompt(payload, prompt.lstrip())
-    local = local_command(prompt.strip())
+    bare = IDE_CONTEXT.sub('', prompt).strip()
+    local = local_command(bare)
     if local is not None:
         sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': local}, ensure_ascii=False).encode('utf-8'))
+        return
+    task = {}
+    # task queue (pc_task): `task:` list, pre-filled task prompt, `task next`, other prompt → pause; imported only then
+    if bare[:4].lower() == 'task' or (ROOT / '.tmp' / 'task_state.json').exists():
+        try:
+            import pc_task
+            task = pc_task.on_prompt(bare, payload.get('session_id') or '')
+        except Exception:  # noqa: BLE001  a broken queue must not block the prompt
+            task = {}
+    if task.get('block'):
+        sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': task['block']}, ensure_ascii=False).encode('utf-8'))
+        return
+    task_out = {}
+    if task.get('message'):
+        task_out['systemMessage'] = task['message']
+    if task.get('context'):
+        task_out['hookSpecificOutput'] = {'hookEventName': 'UserPromptSubmit', 'additionalContext': task['context']}
+    if task_out:  # the queue owns this prompt: no idle block, no due re-measures in this turn
+        sys.stdout.buffer.write(json.dumps(task_out, ensure_ascii=False).encode('utf-8'))
         return
     try:  # break longer than the cache TTL → block, /clear with the handoff (pc_tokens.idle_block)
         sys.path.insert(0, str(Path(__file__).resolve().parent))

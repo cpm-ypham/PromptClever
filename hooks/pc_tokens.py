@@ -5,7 +5,9 @@ since the last real user prompt (one count per message id — a message is split
 adds subagent transcripts (<session>/subagents/*.jsonl) of the same period, and prints a `systemMessage`.
 
   python pc_tokens.py           # hook mode: JSON on stdin
-  python pc_tokens.py <transcript.jsonl>   # manual check of the last turnNever blocks, never fails the turn: any error → no output, exit 0.
+  python pc_tokens.py <transcript.jsonl>   # manual check of the last turn
+Never fails the turn: any error → no output, exit 0. Blocks the Stop only to hand over the next task of a task queue
+(tools/pc_task.py; reason = that task); a queue in this session replaces the auto /clear.
 """
 import json
 import sys
@@ -656,7 +658,7 @@ def router_blocked(session_id):
     return True
 
 
-def clear_blockers(transcript, now=None):
+def clear_blockers(transcript, now=None, check_done=True):
     """Reasons (Vietnamese) not to auto /clear now; [] = safe. One pass over the transcript, structured fields only
     (tool output text is never scanned: a grep of another transcript would bring its task ids in).
     1. background work still running: Bash run_in_background, Monitor, async Agent started (toolUseResult
@@ -666,7 +668,7 @@ def clear_blockers(transcript, now=None):
     2. queued input: queue-operation enqueue not yet matched by dequeue / remove (a prompt typed mid-turn).
     3. /loop or cron of the session: ScheduleWakeup (not stop) whose delay has not run out, CronCreate recurring
        minus CronDelete, CronCreate one-shot whose prompt was not delivered yet.
-    4. last answer without DONE_MARK (it asks the user or names a next step)."""
+    4. last answer without DONE_MARK (it asks the user or names a next step); check_done=False skips it (task queue)."""
     import re
     from pc_costbench import parse_ts
     now = now or datetime.now(timezone.utc)
@@ -750,7 +752,7 @@ def clear_blockers(transcript, now=None):
     if cron_rec or cron_once:
         out.append(f'{cron_rec + len(cron_once)} session cron job(s) still active')
     # the closing line, not a quote of it in the middle
-    if DONE_MARK and not last_text.rstrip().rstrip('.').endswith(DONE_MARK):
+    if check_done and DONE_MARK and not last_text.rstrip().rstrip('.').endswith(DONE_MARK):
         out.append(f'last reply does not end with «{DONE_MARK}» (next step / question pending)')
     return out
 
@@ -783,9 +785,7 @@ def auto_clear(transcript, session_id):
     (vscode://anthropic.claude-code/open?prompt=…) — no key presses. Once per session; off when AUTO_CLEAR is False."""
     if not AUTO_CLEAR:
         return ''
-    import os
     import subprocess
-    from urllib.parse import quote
     try:
         done = json.loads(AUTO_DONE.read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -814,15 +814,58 @@ def auto_clear(transcript, session_id):
                    cwd=root, capture_output=True, timeout=30)
     AUTO_DONE.write_text(json.dumps((done + [session_id])[-50:]), encoding='utf-8')
     (root / '.tmp' / 'auto_clear.flag').write_text(session_id, encoding='utf-8')
-    # local extension (.claude/promptclever/tools/pc_autoclear) → New Conversation in this same panel; else a new tab
-    # title / session / ws: the extension acts only on the Claude tab of THIS session, in this workspace's window
+    if open_conversation(transcript, session_id, AUTO_PROMPT):
+        return '\n🔄 Auto /clear (New Conversation, with the handoff) if this tab is in front'
+    return '\n🔄 Opened a new conversation (instead of /clear, with the handoff) → continue in the new tab, close this one'
+
+
+def open_conversation(transcript, session_id, prompt, submit=False):
+    """New conversation with `prompt` pre-filled (Claude Code has no submit command). True = local extension
+    (.claude/promptclever/tools/pc_autoclear: same panel, only when THIS session's tab is in front, old tab closed;
+    submit → it also presses Enter), False = plain new Claude Code tab (never submitted)."""
+    import os
+    from urllib.parse import quote
+    root = RATE_FILE.parents[1]
     if list((Path.home() / '.vscode' / 'extensions').glob('local.claude-autoclear-*')):
         query = 'title=' + quote(session_title(transcript)) + '&session=' + quote(session_id) + '&ws=' + quote(str(root)) \
-            + '&prompt=' + quote(AUTO_PROMPT)
+            + '&prompt=' + quote(prompt) + ('&submit=1' if submit else '')
         os.startfile('vscode://local.claude-autoclear/run?' + query)
-        return '\n🔄 Auto /clear (New Conversation, with the handoff) if this tab is in front'
-    os.startfile('vscode://anthropic.claude-code/open?prompt=' + quote(AUTO_PROMPT))
-    return '\n🔄 Opened a new conversation (instead of /clear, with the handoff) → continue in the new tab, close this one'
+        return True
+    os.startfile('vscode://anthropic.claude-code/open?prompt=' + quote(prompt))
+    return False
+
+
+def last_reply(rows):
+    """Text of the main agent's last answer."""
+    for row in reversed(rows):
+        if row.get('type') == 'assistant' and not row.get('isSidechain'):
+            for c in reversed((row.get('message') or {}).get('content') or []):
+                if isinstance(c, dict) and c.get('type') == 'text' and c.get('text', '').strip():
+                    return c['text']
+    return ''
+
+
+def task_step(transcript, session_id):
+    """Task queue of this session (pc_task.on_stop) → None (no queue: normal Stop) or its result. Waits for /verify
+    (pc_router.py): a blocked Stop goes on fixing, the queue decides on the next Stop."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+    import pc_task
+    state = pc_task.load()
+    if not state.get('file') or state.get('session') != session_id or state.get('paused') or not state.get('current'):
+        return None
+    if router_blocked(session_id):
+        return {}
+    rows = read_lines(Path(transcript))
+    calls = main_calls(rows)
+    done = bool(DONE_MARK) and last_reply(rows).rstrip().rstrip('.').endswith(DONE_MARK)
+    out = pc_task.on_stop(session_id, done, calls[-1]['ctx'] if calls else 0,
+                          clear_blockers(transcript, check_done=False))
+    if out and out.get('new'):
+        submit = pc_config.get('task.auto_submit') is True
+        same = open_conversation(transcript, session_id, out['new'], submit)
+        out['message'] += (' → sent automatically (else press Enter)' if submit else ' → press Enter') if same \
+            else ' (new tab) → press Enter there, close this one'
+    return out
 
 
 def main():
@@ -849,10 +892,22 @@ def main():
         if not transcript:
             return
         text = report(transcript)
-        if text and CLEAR_HINT in text:
+        try:  # task queue (pc_task): hand over the next task instead of the auto /clear
+            task = task_step(transcript, data.get('session_id') or '')
+        except Exception:
+            task = None
+        out = {}
+        if task is not None:
+            if task.get('message'):
+                text = (text + '\n' if text else '') + task['message']
+            if task.get('reason'):
+                out.update(decision='block', reason=task['reason'])
+        elif text and CLEAR_HINT in text:
             text += auto_clear(transcript, data.get('session_id') or '')
         if text:
-            sys.stdout.buffer.write(json.dumps({'systemMessage': text}, ensure_ascii=False).encode('utf-8'))
+            out['systemMessage'] = text
+        if out:
+            sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode('utf-8'))
     except Exception:
         pass
 

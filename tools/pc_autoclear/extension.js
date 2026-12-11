@@ -7,6 +7,9 @@
 //           Other window (ws differs), no / several tabs with that title, or the user is in another tab → nothing happens:
 //           .tmp/auto_clear.flag removed (no handoff leaks into a later new chat), session dropped from .tmp/auto_clear_done.json
 //           (the hook retries on a later Stop).
+//           &submit=1 (task queue, config task.auto_submit): after the old tab is closed and SUBMIT_DELAY_MS, only when the
+//           VS Code window has the focus and a Claude tab is in front → claude-vscode.focus + Enter via PowerShell SendKeys
+//           (hidden window; Claude Code has no submit command) → the pre-filled prompt is sent.
 //   /ping → only writes the log (install check)
 // Every call is logged to <workspace>/.tmp/autoclear.log (last LOG_KEEP lines kept).
 const vscode = require('vscode');
@@ -14,6 +17,8 @@ const fs = require('fs');
 const path = require('path');
 
 const CLOSE_DELAY_MS = 1000;
+const SUBMIT_DELAY_MS = 1500;  // new panel loaded with its pre-filled prompt
+const childProcess = require('child_process');
 const LOG_KEEP = 200;
 
 function workspaceRoot() {
@@ -73,6 +78,26 @@ function claudeTabsTitled(title) {
 
 function isInFront(tab) {
     return tab.isActive && tab.group === vscode.window.tabGroups.activeTabGroup;
+}
+
+function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+// Enter into the focused Claude input; skipped when the user switched window / tab meanwhile
+async function submit() {
+    await sleep(SUBMIT_DELAY_MS);
+    const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    if (!vscode.window.state.focused || !isClaudeTab(tab)) {
+        log('submit: skipped (window not focused or no Claude tab in front)');
+        return;
+    }
+    await vscode.commands.executeCommand('claude-vscode.focus');
+    await sleep(200);
+    childProcess.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        "(New-Object -ComObject WScript.Shell).SendKeys('~')"], { windowsHide: true }, function (err) {
+        log(err ? 'submit: error ' + err.message : 'submit: Enter sent');
+    });
 }
 
 function describeTabs() {
@@ -154,6 +179,9 @@ exports.activate = function (context) {
                     log('run: closed old tab "' + label + '"');
                 } else {
                     log('run: old tab not closed (' + old.length + ' match)');
+                }
+                if (prompt && q.get('submit') === '1') {
+                    await submit();
                 }
             } catch (e) {
                 log('run: error ' + e.message);
