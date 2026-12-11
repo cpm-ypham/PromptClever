@@ -99,7 +99,7 @@ Full detail, read before installing: [PRIVACY.md](PRIVACY.md).
 
 - **Hooks** run on their own; their hints explain themselves.
 - **Skills**: `/verify` before reporting done · `/where <term>` where a name / table / route is used · `/learn` turn a
-  correction into a checked rule · `/token` cost report · `/tool` tool usage · `/skill-report` skill router quality ·
+  correction into a checked rule · `/token` cost report · `/tool` tool usage · `/rule-prune` monthly A/B of each rule group · `/skill-report` skill router quality ·
   `/clean-tmp` clean `.tmp/`.
 - **Tools** (`tools/`, `--help` on each): `pc_waste.py`, `pc_costbench.py`, `pc_grepbench.py` self-measure ·
   `pc_report.py --html` before / after dashboard · `pc_blocks.py <file> [name]` exact code blocks.

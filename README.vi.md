@@ -93,7 +93,7 @@ Chi tiết đầy đủ (tiếng Anh), đọc trước khi cài: [PRIVACY.md](PR
 
 - **Hook** tự chạy; gợi ý của hook tự giải thích.
 - **Skill**: `/verify` trước khi báo xong · `/where <từ>` tên / bảng / route được dùng ở đâu · `/learn` biến lời sửa
-  thành rule được kiểm tra · `/token` báo cáo chi phí · `/tool` thống kê tool · `/skill-report` chất lượng skill router ·
+  thành rule được kiểm tra · `/token` báo cáo chi phí · `/tool` thống kê tool · `/rule-prune` A/B hàng tháng từng nhóm rule · `/skill-report` chất lượng skill router ·
   `/clean-tmp` dọn `.tmp/`.
 - **Tool** (`tools/`, `--help` cho từng tool): `pc_waste.py`, `pc_costbench.py`, `pc_grepbench.py` tự đo ·
   `pc_report.py --html` dashboard trước / sau · `pc_blocks.py <file> [tên]` lấy đúng khối code.

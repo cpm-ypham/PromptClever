@@ -8,12 +8,13 @@
 Arms (env PC_SKIP read by .claude/hooks/promptclever-run.py, so only the PromptClever hooks change; CLAUDE.md,
 rules, skills and project hooks stay): `on` = every hook · `off` = PC_SKIP=all · `-pc_shell` (any hook script name)
 = every hook except that one, to judge one hook end to end · `nomd:<id>` = every hook, but the CLAUDE.md lines
-marked `<!-- ab:<id> -->` removed (one instruction judged end to end; forces copies, see --copy).
+marked `<!-- ab:<id> -->` removed (one instruction judged end to end; forces copies, see --copy) · `norule:<name>`
+= every hook, but `.claude/rules/<name>.md` removed (one rule file judged end to end; forces copies).
 run    each task × arm × rep: `claude -p <prompt> --output-format stream-json --verbose --model M --max-budget-usd B`,
        arms of one task/rep in parallel (--jobs). Read-only task: project root, Edit / Write / NotebookEdit denied.
        Task with `"edit": true`: fresh copy of `.claude`, `CLAUDE.md` + its `copy` paths in the system temp dir
        (outside the project, so no parent CLAUDE.md), Edit / Write allowed, verified there, removed (--keep = kept).
-       --copy (automatic with a `nomd:` arm) = read-only tasks run in such a copy too, so every arm sees the same tree.
+       --copy (automatic with a `nomd:` / `norule:` arm) = read-only tasks run in such a copy too, so every arm sees the same tree.
        `setup` [{"file", "replace": [old, new]}] = applied to the copy first (a planted bug for a debug task).
        Score = regex `keys` found in the final answer (case-insensitive) + `verify` checks passed, over their count.
        Row per run → .tmp/abbench/results.jsonl: wall s, $, turns, tool calls, tokens (input + cache write + cache
@@ -57,6 +58,7 @@ CTX_PROMPT = 'Reply with exactly OK.'
 READ_TOOLS = 'Bash,Read,Grep,Glob,Skill'
 COPY_SKIP = shutil.ignore_patterns('.git', '.tmp', '__pycache__', 'node_modules', 'media')
 TIMEOUT = 1500
+COPY_ARMS = ('nomd:', 'norule:')  # arms that change the instruction files → always run in a copy
 
 
 def opt(argv, name, default=None):
@@ -197,10 +199,15 @@ def make_copy(task, work):
 
 def run_one(task, arm, rep, model, budget, keep, tvars, copy_all=False, run_id=''):
     work = ROOT
-    copied = bool(task.get('edit') or copy_all or arm.startswith('nomd:'))
+    copied = bool(task.get('edit') or copy_all or arm.startswith(COPY_ARMS))
     if copied:
         work = Path(tempfile.gettempdir()) / 'pc_abbench' / f"{task['id']}-{safe(arm)}-{rep}-{os.getpid()}"
         make_copy(task, work)
+        if arm.startswith('norule:'):
+            rule = work / '.claude' / 'rules' / f'{arm[7:]}.md'
+            if not rule.is_file():
+                raise SystemExit(f'arm {arm}: no rule file .claude/rules/{arm[7:]}.md')
+            rule.unlink()
         if arm.startswith('nomd:'):
             md = work / 'CLAUDE.md'
             mark = f'<!-- ab:{arm[5:]} -->'
@@ -245,7 +252,7 @@ def cmd_run(argv):
     plan = [(t, a, rep) for rep in range(1, reps + 1) for t in tasks for a in arms]
     print(f'{len(tasks)} task(s) × {len(arms)} arm(s) × {reps} rep(s) = {len(plan)} run(s), model {model}, '
           f'max ${budget}/run')
-    copy_all = '--copy' in argv or any(a.startswith('nomd:') for a in arms)
+    copy_all = '--copy' in argv or any(a.startswith(COPY_ARMS) for a in arms)
     run_id = time.strftime('%Y%m%d-%H%M%S')
     if '--dry' in argv:
         for t, a, rep in plan:

@@ -18,7 +18,7 @@ PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/verify/scripts/verify.
   `docs-sync` W = a changed hook / tool / skill script / agent named by docs (CLAUDE.md, CLAUDE-ABOUT.md, READMEs, SKILL.md) none of which changed → update what the change made wrong (the Stop hook blocks once for it);
   `pc-naming` W (one line) = changed entries directly under `.claude/promptclever/{hooks,tools}/` not named `pc_<snake_case>` (file or folder) → rename (PromptClever README § Naming);
   `stale-path` W = a file git sees deleted / renamed away (any repo) still named in CLAUDE*.md / `.claude/**` (lines listed, + the same-name new file as "moved to …?"),
-  or an added line of a changed CLAUDE*.md / `.claude` file naming a repo path (`.claude/` or a `verify.path_dirs` folder + extension) that does not exist → `where.py <name>`.
+  or an added line of a changed CLAUDE*.md / `.claude` file naming a repo path (`.claude/` or a `verify.path_dirs` folder + extension) that does not exist → `claude/promptclever/kills/where/scripts/where.py <name>`.
 - Project checks: config `verify.plugin` (a .py: `init` / `pre` / `per_file` / `after_files` / `post`), called at fixed points so their lines keep their place in the output.
 - The script cannot open pages. After it passes, still run ≥ 2 test cases (happy path + edge); name them in the reply only when one fails.
 
