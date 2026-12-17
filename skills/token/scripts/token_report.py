@@ -8,7 +8,8 @@ commentary the rules below cannot give (why one turn was unusual).
 Savings (per week, API price; % quota = saving / quota.full_week_usd):
   output        20% of output $ (split multi-step turns, lower effort)
   long_context  lever $ (upper bound)
-  baseline      10k fewer always-loaded tokens: calls × 10k × cache-read price + sessions × 10k × cache-write price
+  baseline      upper bound: always-loaded items pc_baseline.measure() finds unused in the last 20 sessions,
+                calls × their tokens × cache-read price + sessions × their tokens × cache-write price
   idle_rewarm   lever $ − re-warms × a fresh baseline write
   waste         carry $ + failed calls × median $ per call (rough)
 Levers < $1 / week or < 2% of the total are skipped. Running it updates .tmp/token/last.json like analyze.py.
@@ -23,9 +24,10 @@ import analyze  # noqa: E402
 import history  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import pc_baseline  # noqa: E402
 from pc_plain import box  # noqa: E402
 
-CUT_TOKENS = 10_000
+BASELINE_SESSIONS = 20
 
 
 def num(v, dec=0):
@@ -82,10 +84,18 @@ def advice(d):
                       'thấy 🔴 hoặc xong task → `/clear` ngay (handoff tự động).', True))
 
     b = L['baseline']
-    save_b = (d['calls'] * CUT_TOKENS * cr_price + d['sessions'] * CUT_TOKENS * cw_price) * scale
+    n_bl, its = pc_baseline.measure(BASELINE_SESSIONS)
+    own = [i for i in its if i['tokens']]
+    own_tok = sum(i['tokens'] for i in own)
+    cut = sum(i['tokens'] for i in own if i['status'] == 'unused')
+    save_b = (d['calls'] * cut * cr_price + d['sessions'] * cut * cw_price) * scale
     items.append((save_b, f'Ngữ cảnh nền: trung vị {kt(b["median_tokens"])}, max {kt(b["max_tokens"])}',
-                  f'Đọc lại ở {num(d["calls"])} lệnh gọi, ghi lại ở {num(d["sessions"])} phiên.',
-                  f'cắt {kt(CUT_TOKENS)} từ CLAUDE.md / rule luôn nạp / hook chèn; đo bằng `pc_rulesload.py` / `pc_baseline.py`.', False))
+                  f'Đọc lại ở {num(d["calls"])} lệnh gọi, ghi lại ở {num(d["sessions"])} phiên. '
+                  f'Repo kiểm soát {kt(own_tok)} (CLAUDE.md, rule luôn nạp, MEMORY.md, mô tả skill / agent); '
+                  f'phần còn lại là system prompt + schema tool của Claude Code. '
+                  f'{kt(cut)} không thấy dùng trong {n_bl} phiên gần nhất.',
+                  'xem mục `unused` của `pc_baseline.py`; chỉ cắt mô tả skill / agent / mục thật sự thừa '
+                  '(rule hành vi không để dấu vết nhưng vẫn cần).', True))
 
     ir = L['idle_rewarm']
     if ir.get('usd'):

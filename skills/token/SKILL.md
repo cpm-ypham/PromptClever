@@ -36,7 +36,7 @@ calls per prompt, $ per model family — full list in `--help`. Show the table a
 | `levers.idle_rewarm` | cache re-written after a pause > 1 h (TTL) | before a long break: finish + `/clear` (cheap restart) instead of returning to a 130k+ context |
 | `levers.carry` | big tool results (≥ 2.5k tokens) × calls that re-read them until /clear | the named file / command: Read with `offset/limit`, `Grep -n` + `head_limit`, `/where` instead of reading `project.sql` / big models, trim Bash output (`| head`, `tail`) |
 | `levers.reread` | same file Read again without an edit in between | trust the earlier read |
-| `levers.baseline` | context of the first call of a session (system prompt + CLAUDE.md + always-loaded rules + hooks) | trim always-loaded text; check with `python .claude/promptclever/tools/pc_rulesload.py` |
+| `levers.baseline` | context of the first call of a session (system prompt + CLAUDE.md + always-loaded rules + hooks) | trim always-loaded text; only the repo's share is cuttable (rest = Claude Code system prompt + tool schemas): saving = `pc_baseline.py` `unused` items (upper bound), path rules → `pc_rulesload.py` |
 | `levers.output` | output $ and the longest turns | edits as diffs (Edit, not Write of a whole file), shorter replies, lower effort for simple tasks |
 | `levers.subagents` | subagent $ vs the same work inline | subagents cheaper (`usd < inline_usd`) → keep using them for big reads; dearer → do it inline |
 | `turn_stats.waste_tags` | `serial` read-only calls in a row, `error` failed calls, `reread`, `big`, `diag` (many calls, no edit) | batch independent reads in one call; detail per turn: `python .claude/promptclever/tools/pc_waste.py` |

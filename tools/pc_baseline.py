@@ -214,15 +214,9 @@ def session_use(path, skills):
     return hay, used, mcp, models
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--last', type=int, default=20, help='main sessions measured (newest first)')
-    ap.add_argument('--kind', choices=('memory', 'skill', 'agent', 'mcp'), help='only this kind')
-    ap.add_argument('--dir', default=None, help='transcript folder (default: this project)')
-    ap.add_argument('--json', action='store_true')
-    args = ap.parse_args()
-    folder = Path(args.dir) if args.dir else pc_config.projects_dir()
-    files = pc_claude.transcripts(folder, limit=args.last)
+def measure(last=20, folder=None):
+    """(sessions measured, items with status / cost / sessions_used) over the newest `last` main sessions."""
+    files = pc_claude.transcripts(Path(folder) if folder else pc_config.projects_dir(), limit=last)
     its, skills = items()
     sessions, mcp_total, mcp_sessions = [], Counter(), Counter()
     for f in files:
@@ -255,6 +249,17 @@ def main():
     for server in sorted(set(mcp_total) | set()):
         its.append({'kind': 'mcp', 'name': server, 'tokens': None, 'cost': 0.0, 'sessions_used': mcp_sessions[server],
                     'found': [f'{mcp_total[server]} calls'], 'missing': [], 'anchors': [], 'status': 'used'})
+    return n, its
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--last', type=int, default=20, help='main sessions measured (newest first)')
+    ap.add_argument('--kind', choices=('memory', 'skill', 'agent', 'mcp'), help='only this kind')
+    ap.add_argument('--dir', default=None, help='transcript folder (default: this project)')
+    ap.add_argument('--json', action='store_true')
+    args = ap.parse_args()
+    n, its = measure(args.last, args.dir)
     if args.kind:
         its = [i for i in its if i['kind'] == args.kind]
     order = {'unused': 0, 'unread': 1, 'prose': 2, 'used': 3}
