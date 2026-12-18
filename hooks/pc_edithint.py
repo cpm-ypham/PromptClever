@@ -1,6 +1,6 @@
 """PostToolUse hook (Bash | PowerShell): warn — never block — when a shell command edited a repo file with an inline
 script instead of the Edit tool: `sed -i` / `perl -pi`, `python -c` / `python - <<` that writes a file
-(`open(…,'w')`, `.write(`, `write_text`), `php -r … file_put_contents`, PowerShell `Set-Content` / `Out-File`.
+(`open(…,'w')`, `.write(`, `write_text`; files = its argv + `open(` / `Path(` / `name =` literals of the script only), `php -r … file_put_contents`, PowerShell `Set-Content` / `Out-File`.
 
 Why: a week of transcripts (2026-11-23 → 30) had 123 python replace-edits (32 sessions) and 212 `sed -i` (69 sessions):
 no diff shown, `\\` / `$` escaping retries, edits split over many calls (memory call-economy).
@@ -22,12 +22,31 @@ from pathlib import Path
 WRITERS = [
     (re.compile(r"\bsed\b[^\n|;&]*\s-i\b|\bperl\b[^\n|;&]*\s-\w*i\b"), 'stmt'),
     (re.compile(r"\bpython[\w.]*\b[^\n|;&]*\s(-c\s|-\s*<<|-\s+\"?\$)[\s\S]*?(open\([^)]*['\"][wa]b?['\"]|\.write\(|write_text\(|write_bytes\()"), 'rest'),
-    (re.compile(r"\bphp[\w.]*\b[^\n|;&]*\s-r\s[\s\S]*?file_put_contents"), 'rest'),
+    (re.compile(r"\bphp[\w.]*\b[^\n|;&]*\s-r\s[\s\S]*?file_put_contents"), 'stmt'),
     (re.compile(r"\b(Set-Content|Add-Content|Out-File)\b", re.I), 'line'),
 ]
 PATH = re.compile(r"[\w.~/\\:${}*-]*[\w*}]\.(?:php|html|twig|js|mjs|css|scss|py|md|json|sql|txt|ini|yml|yaml|xml)\b")
 SCRATCH = re.compile(r"\.tmp[/\\]|\.tmp$|scratchpad|[/\\]Temp[/\\]|\$TEMP|\$S\b|\$\{?S\}?/|^media[/\\]|[/\\]media[/\\]|/tmp/", re.I)
 CD = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+TRIPLE = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'')  # replace() payloads: paths only mentioned
+# python write targets: open('f' / Path('f') / name = 'f' (later opened by name); other literal paths are only read or quoted
+PY_TARGET = re.compile(r"(?:\b(?:open|Path)\(\s*|\b\w+\s*=\s*)[rbf]?['\"]([^'\"\n]+)['\"]")
+
+
+def python_paths(region):
+    """Paths a `python -c` / `python - <<` script may write: argv paths before the script, then the literal file names
+    of its open( / Path( / assignments — only inside the script (heredoc body or -c argument), never the rest of the command."""
+    m = HEREDOC.search(region)
+    head = statement(region if not m else region[:m.start()])
+    if m:
+        end = re.search(r"^\s*" + m.group(2) + r"\s*$", region[m.end():], re.M)
+        body = region[m.end():m.end() + end.start() if end else len(region)]
+    else:
+        body = statement(region)
+    head = re.sub(r"\s-c\s[\s\S]*", '', head)  # argv only, the -c script is the body
+    body = TRIPLE.sub('', body)
+    return PATH.findall(head) + [p for t in PY_TARGET.findall(body) for p in PATH.findall(t)]
 
 
 def statement(s):
@@ -58,7 +77,7 @@ def hit(cmd):
                 region = cmd[m.start():]
             cds = CD.findall(cmd[:m.start()])
             in_scratch = bool(cds) and bool(SCRATCH.search(cds[-1]))  # relative paths under a scratch cwd
-            for p in PATH.findall(region):
+            for p in (python_paths(region) if scope == 'rest' else PATH.findall(region)):
                 relative = not re.match(r'^([A-Za-z]:|/|~|\$)', p)
                 if SCRATCH.search(p) or p.startswith('-') or '\\/' in p or (in_scratch and relative):
                     continue
