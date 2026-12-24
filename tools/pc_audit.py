@@ -79,6 +79,8 @@ def main(argv):
     print('| hook | decision | tool | n |\n|---|---|---|---:|')
     for (h, d, t), n in sorted(count.items(), key=lambda kv: -kv[1]):
         print(f'| {h} | {d} | {t or "—"} | {n} |')
+    if last <= 0:
+        return 0
     print(f'\nLast {min(last, len(data))}:')
     for r in data[-last:]:
         what = (r.get('input') or '').replace('\n', ' ')[:120]

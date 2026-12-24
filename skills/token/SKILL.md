@@ -45,8 +45,8 @@ calls per prompt, $ per model family — full list in `--help`. Show the table a
 
 ## Report (≤ 35 lines)
 
-`token` without slash (+ `--` options) never reaches you: hook `pc_reminder.py` prints this script's output to the user.
-`/token [question]` reaches you: run the script, then answer the question / analyse deeper with the digest and rules below.
+`token` / `/token` (+ `--` options) never reaches you: hook `pc_reminder.py` prints this script's output to the user.
+`/token <question>` reaches you: run the script, then answer the question / analyse deeper with the digest and rules below.
 
 Default: run `PYTHONIOENCODING=utf-8 python .claude/promptclever/skills/token/scripts/token_report.py [--days 7] [--weeks 6]`
 (the whole report below, computed, Vietnamese; no digest read) and show its output as printed. Add at most 3 lines only for what

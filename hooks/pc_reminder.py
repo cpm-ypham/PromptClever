@@ -1,4 +1,4 @@
-"""UserPromptSubmit hook: hand the due re-measures of .claude/reminders.json to Claude, who runs them unasked.
+"""UserPromptSubmit + UserPromptExpansion hook: hand the due re-measures of .claude/reminders.json to Claude, who runs them unasked.
 
 Entry: {"id", "due": "YYYY-MM-DD", "say": what to check (with its baseline), "run": command, "then": how to decide}.
 Due entries (due <= today, oldest first, at most MAX_PER_PROMPT per prompt, each at most once per day:
@@ -16,7 +16,9 @@ Local commands (LOCAL_CMDS): a prompt (leading IDE context blocks <ide_*>…</id
 `tool`, `skill-report`, `clean-tmp` (dry run; `--write` passes to the model), `verify [file …]`, `where <term …>`)
 runs the skill's script here and is blocked with its output (pc_plain.to_plain: tables aligned for the hook message
 font) as reason → shown to the user, no model call, no tokens. Any other argument (a question, Vietnamese text) or
-`/<skill> …` passes → the skill runs with the model (Claude Code ignores a block on a skill slash command).
+`/<skill> …` passes → the skill runs with the model, except the report skills SLASH_LOCAL (`/token`, `/tool`, `/skill-report`)
+bare or with options only: same local output, blocked on UserPromptExpansion (UserPromptSubmit, fired first for the same
+prompt, cannot block a slash command: there they only skip the reminders); `/token <question>` → the model.
 Task queue (tools/pc_task.py on_prompt): `task:` + a list → queue file + "do ONLY T1" context; `[<file> T{n}] …` binds the
 session; `task next` → next task as context; another prompt of the bound session pauses the queue. `task` /
 `task pause|resume` are local commands.
@@ -46,6 +48,7 @@ LOCAL_CMDS = {'token': ('skills/token/scripts/token_report.py', ['--plain'], 'op
               'verify': ('skills/verify/scripts/verify.py', [], 'files'),
               'where': ('skills/where/scripts/where.py', [], 'terms'),
               'task': ('tools/pc_task.py', [], {'pause', 'resume'})}  # `task next` → pc_task.on_prompt (model)
+SLASH_LOCAL = {'token', 'tool', 'skill-report'}  # `/name [--opts]` = report only, nothing for the model to decide
 LOCAL_FORBID = {'--write'}  # destructive: only with the model (it confirms first)
 LOCAL_TIMEOUT = 8  # s, below the hook timeout (10 s, .claude/settings.json)
 CODE_WORD = re.compile(r"^[\w.$:/\\'\"()>-]+$", re.ASCII)
@@ -69,8 +72,9 @@ def local_args_ok(words, kind):
     return True
 
 
-def local_command(prompt):
-    """Output of a LOCAL_CMDS script when the prompt is only that command + allowed arguments; None → normal prompt."""
+def local_command(prompt, on_fail_model=False):
+    """Output of a LOCAL_CMDS script when the prompt is only that command + allowed arguments; None → normal prompt
+    (also when the script fails or times out and on_fail_model is set)."""
     words = prompt.split()
     if not words or words[0] not in LOCAL_CMDS:
         return None
@@ -85,13 +89,23 @@ def local_command(prompt):
                            cwd=str(ROOT), env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
         out = r.stdout.decode('utf-8', 'replace').strip() or r.stderr.decode('utf-8', 'replace').strip()[-800:]
     except (OSError, subprocess.SubprocessError) as e:
+        if on_fail_model:
+            return None
         out = f'{words[0]}: {e}'
     try:
         from pc_plain import to_plain
         out = to_plain(out)
     except Exception:  # noqa: BLE001  raw output beats no output
         pass
-    return f'{out}\n\n(local {words[0]}, no model call · with the model: /{words[0]} [question])'
+    return f'{out}\n\n(local {words[0]}, no model call · with the model: /{words[0]} <question>)'
+
+
+def slash_local(prompt):
+    """`/token --days 7` → `token --days 7` when it needs no model (SLASH_LOCAL + options only), else ''."""
+    words = prompt.split()
+    if not words or words[0][:1] != '/' or words[0][1:] not in SLASH_LOCAL:
+        return ''
+    return ' '.join([words[0][1:], *words[1:]]) if local_args_ok(words[1:], LOCAL_CMDS[words[0][1:]][2]) else ''
 
 
 def record_prompt(payload, raw):
@@ -114,8 +128,15 @@ def main():
     prompt = str(payload.get('prompt', '')) if isinstance(payload, dict) else ''
     if prompt.lstrip().startswith(NOT_USER):
         return
-    record_prompt(payload, prompt.lstrip())
     bare = IDE_CONTEXT.sub('', prompt).strip()
+    if payload.get('hook_event_name') == 'UserPromptExpansion':
+        local = local_command(slash_local(bare), on_fail_model=True)
+        if local is not None:
+            sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': local}, ensure_ascii=False).encode('utf-8'))
+        return
+    record_prompt(payload, prompt.lstrip())
+    if slash_local(bare):
+        return  # answered by the UserPromptExpansion run; no reminder spent on a prompt the model never sees
     local = local_command(bare)
     if local is not None:
         sys.stdout.buffer.write(json.dumps({'decision': 'block', 'reason': local}, ensure_ascii=False).encode('utf-8'))

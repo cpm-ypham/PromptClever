@@ -70,6 +70,7 @@ COMMENT = {'.py': '# {}', '.js': '// {}', '.sh': '# {}', '.md': '<!-- {} -->'}
 # the runner) or a project path `.claude/…` (a file of install/, run directly)
 HOOKS = [
     ('UserPromptSubmit', None, 'hooks/pc_reminder.py', 10),
+    ('UserPromptExpansion', 'token|tool|skill-report', 'hooks/pc_reminder.py', 10),
     ('InstructionsLoaded', None, 'hooks/pc_loaded.py', 5),
     ('UserPromptSubmit', None, 'hooks/pc_loaded.py --show', 5),
     ('PostToolUse', None, 'hooks/pc_loaded.py --show', 5),
